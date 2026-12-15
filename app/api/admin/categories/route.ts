@@ -5,7 +5,7 @@ import { readDb, slugify, writeDb } from '@/lib/db';
 import { CategoryItem } from '@/types/blog';
 
 export async function POST(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (!verifyOrigin(req)) {
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (!verifyOrigin(req)) {

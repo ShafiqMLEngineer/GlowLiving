@@ -40,6 +40,7 @@ const SECTION_TOGGLES: {
   { key: 'sidebarCategories', label: 'Sidebar Categories List', group: 'Sidebar Widgets', description: 'Category links with live post counts' },
   { key: 'sidebarPopular', label: 'Sidebar Popular Posts', group: 'Sidebar Widgets', description: 'Thumbnails and links to top articles' },
   { key: 'sidebarInstagram', label: 'Sidebar Instagram Grid', group: 'Sidebar Widgets', description: '6-photo visual gallery' },
+  { key: 'sidebarNewsletter', label: 'Sidebar Newsletter Box', group: 'Sidebar Widgets', description: 'Email subscription card saving to Firestore' },
   { key: 'adsEnabled', label: 'Advertisement Slots', group: 'Monetization', description: 'Master switch for all banner ad placements' },
 ];
 

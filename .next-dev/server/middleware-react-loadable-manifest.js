@@ -1,1 +1,1 @@
-self.__REACT_LOADABLE_MANIFEST="{}"
+self.__REACT_LOADABLE_MANIFEST="{\"components/AdminGateShell.tsx -> @/components/AdminDashboardClient\":{\"id\":\"components/AdminGateShell.tsx -> @/components/AdminDashboardClient\",\"files\":[\"static/chunks/_app-pages-browser_components_AdminDashboardClient_tsx.js\"]}}"

@@ -5,7 +5,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getExpectedAdminUsername,
   isAuthenticatedRequest,
-  isEnvPasswordLocked,
   verifyOrigin,
 } from '@/lib/auth';
 import { readAdsTxt, readDb, writeDb } from '@/lib/db';
@@ -27,7 +26,7 @@ async function listMediaFiles(): Promise<string[]> {
 }
 
 export async function GET(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
@@ -44,7 +43,6 @@ export async function GET(req: NextRequest) {
       mediaFiles,
       adminMeta: {
         email: getExpectedAdminUsername(),
-        envPasswordLocked: isEnvPasswordLocked(),
       },
     });
   } catch {
@@ -53,7 +51,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (!verifyOrigin(req)) {

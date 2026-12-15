@@ -141,9 +141,21 @@
       },
       "required": ["email", "subscribedAt"]
     },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user role profile stored in users/{uid}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Authorized CMS administrator profile.",
+      "description": "Legacy authorized CMS administrator profile.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -186,9 +198,13 @@
       "schema": { "$ref": "#/entities/NewsletterSubscriber" },
       "description": "Private newsletter subscriber emails (admin-only read/delete)."
     },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User role profiles controlling admin dashboard access (role == 'admin')."
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Administrator role registry."
+      "description": "Legacy administrator registry."
     }
   }
 }

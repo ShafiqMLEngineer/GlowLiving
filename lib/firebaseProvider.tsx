@@ -1,36 +1,45 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  onAuthStateChanged,
+  EmailAuthProvider,
+  onIdTokenChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
   User,
 } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, testConnection } from '@/lib/firebase';
-
-const BOOTSTRAP_ADMIN_EMAILS = new Set([
-  'sfq433@gmail.com',
-  'zsham433@gmail.com',
-]);
+import { isConfiguredAdminEmail } from '@/lib/adminConfig';
 
 interface FirebaseContextValue {
   user: User | null;
   authReady: boolean;
   isAdminUser: boolean;
+  adminRole: 'admin' | 'user' | null;
   adminCheckLoading: boolean;
+  adminAccessError: string | null;
   signInWithGoogle: () => Promise<User>;
   signInWithEmailPassword: (email: string, password: string) => Promise<User>;
   signOutUser: () => Promise<void>;
+  sendVerificationEmail: () => Promise<void>;
+  reloadCurrentUser: () => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  updateUserPassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue>({
   user: null,
   authReady: false,
   isAdminUser: false,
+  adminRole: null,
   adminCheckLoading: false,
+  adminAccessError: null,
   signInWithGoogle: async () => {
     throw new Error('FirebaseProvider not mounted');
   },
@@ -38,6 +47,10 @@ const FirebaseContext = createContext<FirebaseContextValue>({
     throw new Error('FirebaseProvider not mounted');
   },
   signOutUser: async () => {},
+  sendVerificationEmail: async () => {},
+  reloadCurrentUser: async () => {},
+  sendPasswordReset: async () => {},
+  updateUserPassword: async () => {},
 });
 
 class FirebaseErrorBoundary extends React.Component<
@@ -60,9 +73,7 @@ class FirebaseErrorBoundary extends React.Component<
           <h2 className="font-display text-lg font-semibold text-rose-800 mb-2">
             Something went wrong
           </h2>
-          <p className="text-xs text-[#6B6266] mb-4 break-words">
-            {this.state.message}
-          </p>
+          <p className="text-xs text-[#6B6266] mb-4 break-words">{this.state.message}</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false, message: '' })}
@@ -77,55 +88,190 @@ class FirebaseErrorBoundary extends React.Component<
   }
 }
 
+async function syncServerSessionCookie(idToken: string | null) {
+  try {
+    if (idToken) {
+      await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          Authorization: `Bearer ${idToken}`,
+        },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'sync' }),
+      });
+    } else {
+      await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'logout' }),
+      });
+    }
+  } catch {
+    // Non-fatal: bearer token header still authorizes API requests
+  }
+}
+
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminRole, setAdminRole] = useState<'admin' | 'user' | null>(null);
   const [adminCheckLoading, setAdminCheckLoading] = useState(false);
+  const [adminAccessError, setAdminAccessError] = useState<string | null>(null);
+
+  const evaluateUserRole = useCallback(async (nextUser: User | null) => {
+    setUser(nextUser);
+    if (!nextUser) {
+      setIsAdminUser(false);
+      setAdminRole(null);
+      setAdminAccessError(null);
+      setAdminCheckLoading(false);
+      setAuthReady(true);
+      return;
+    }
+
+    if (!nextUser.emailVerified) {
+      setIsAdminUser(false);
+      setAdminRole(null);
+      setAdminAccessError(
+        `Email verification is required for ${nextUser.email || 'this account'}. Click "Send Verification Email", confirm the link in your inbox, then click "I Verified My Email".`
+      );
+      setAdminCheckLoading(false);
+      setAuthReady(true);
+      return;
+    }
+
+    setAdminCheckLoading(true);
+    setAdminAccessError(null);
+
+    try {
+      const userRef = doc(db, 'users', nextUser.uid);
+      const userSnap = await getDoc(userRef);
+
+      if (userSnap.exists()) {
+        const data = userSnap.data() as { role?: string };
+        if (data.role === 'admin') {
+          setAdminRole('admin');
+          setIsAdminUser(true);
+          setAdminAccessError(null);
+          const idToken = await nextUser.getIdToken();
+          await syncServerSessionCookie(idToken);
+          return;
+        }
+        setAdminRole('user');
+        setIsAdminUser(false);
+        setAdminAccessError(
+          `Access denied: Firestore users/${nextUser.uid} has role "${data.role || 'user'}" instead of "admin".`
+        );
+        return;
+      }
+
+      if (isConfiguredAdminEmail(nextUser.email)) {
+        try {
+          await setDoc(userRef, {
+            uid: nextUser.uid,
+            email: (nextUser.email || '').trim().toLowerCase(),
+            role: 'admin',
+            createdAt: serverTimestamp(),
+          });
+        } catch {
+          // If Firestore write is blocked offline or quota-limited, bootstrap email still matches rules
+        }
+        setAdminRole('admin');
+        setIsAdminUser(true);
+        setAdminAccessError(null);
+        const idToken = await nextUser.getIdToken();
+        await syncServerSessionCookie(idToken);
+        return;
+      }
+
+      const legacyAdminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
+      if (legacyAdminSnap.exists()) {
+        setAdminRole('admin');
+        setIsAdminUser(true);
+        setAdminAccessError(null);
+        const idToken = await nextUser.getIdToken();
+        await syncServerSessionCookie(idToken);
+        return;
+      }
+
+      setAdminRole('user');
+      setIsAdminUser(false);
+      setAdminAccessError(
+        `Access denied: ${nextUser.email || 'this account'} does not have role = "admin" in Firestore users/${nextUser.uid}.`
+      );
+    } catch {
+      if (nextUser.emailVerified && isConfiguredAdminEmail(nextUser.email)) {
+        setAdminRole('admin');
+        setIsAdminUser(true);
+        setAdminAccessError(null);
+      } else {
+        setAdminRole(null);
+        setIsAdminUser(false);
+        setAdminAccessError('Could not verify administrator permissions with Firestore.');
+      }
+    } finally {
+      setAdminCheckLoading(false);
+      setAuthReady(true);
+    }
+  }, []);
 
   useEffect(() => {
     testConnection();
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (!nextUser) {
-        setIsAdminUser(false);
-        setAuthReady(true);
-        return;
-      }
-
-      const email = (nextUser.email || '').toLowerCase();
-      if (nextUser.emailVerified && BOOTSTRAP_ADMIN_EMAILS.has(email)) {
-        setIsAdminUser(true);
-        setAuthReady(true);
-        return;
-      }
-
-      setAdminCheckLoading(true);
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-        setIsAdminUser(Boolean(nextUser.emailVerified && adminSnap.exists()));
-      } catch {
-        setIsAdminUser(false);
-      } finally {
-        setAdminCheckLoading(false);
-        setAuthReady(true);
-      }
+    const unsubscribe = onIdTokenChanged(auth, (nextUser) => {
+      void evaluateUserRole(nextUser);
     });
     return unsubscribe;
-  }, []);
+  }, [evaluateUserRole]);
 
   const signInWithGoogle = async () => {
     const result = await signInWithPopup(auth, googleProvider);
+    await evaluateUserRole(result.user);
     return result.user;
   };
 
   const signInWithEmailPassword = async (email: string, password: string) => {
     const result = await signInWithEmailAndPassword(auth, email, password);
+    await evaluateUserRole(result.user);
     return result.user;
   };
 
   const signOutUser = async () => {
+    await syncServerSessionCookie(null);
     await signOut(auth);
+  };
+
+  const sendVerificationEmail = async () => {
+    if (!auth.currentUser) {
+      throw new Error('Sign in first to send a verification email.');
+    }
+    await sendEmailVerification(auth.currentUser);
+  };
+
+  const reloadCurrentUser = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    await evaluateUserRole(auth.currentUser);
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  };
+
+  const updateUserPassword = async (currentPassword: string, newPassword: string) => {
+    if (!auth.currentUser || !auth.currentUser.email) {
+      throw new Error('Sign in with an email and password account to update your password.');
+    }
+    const credential = EmailAuthProvider.credential(auth.currentUser.email, currentPassword);
+    await reauthenticateWithCredential(auth.currentUser, credential);
+    await updatePassword(auth.currentUser, newPassword);
   };
 
   return (
@@ -135,10 +281,16 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           user,
           authReady,
           isAdminUser,
+          adminRole,
           adminCheckLoading,
+          adminAccessError,
           signInWithGoogle,
           signInWithEmailPassword,
           signOutUser,
+          sendVerificationEmail,
+          reloadCurrentUser,
+          sendPasswordReset,
+          updateUserPassword,
         }}
       >
         {children}

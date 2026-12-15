@@ -1,168 +1,159 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { NextRequest } from 'next/server';
 import {
-  createSessionToken,
   getExpectedAdminEmail,
-  hashPasswordWithSalt,
-  isAdminPasswordConfigured,
-  verifyAdminCredentials,
+  isAuthenticatedRequest,
+  isValidJwtShape,
+  verifyFirebaseIdToken,
   verifyOrigin,
-  verifySessionToken,
-  writeServerAdminAuthRecord,
 } from './auth';
 
-function withTempEnvPath(fn: (envPath: string) => void) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-auth-test-'));
-  const envPath = path.join(tmpDir, '.env.local');
-  try {
-    fn(envPath);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+function fakeJwt(seed = 'headerpayloadsig'): string {
+  return `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${seed}1234567890abcdef.signature_${seed}`;
 }
 
 test('getExpectedAdminEmail reads env override or defaults to zsham433@gmail.com', () => {
+  const prevPublic = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
   const prevEmail = process.env.ADMIN_EMAIL;
-  const prevUser = process.env.ADMIN_USERNAME;
+  delete process.env.NEXT_PUBLIC_ADMIN_EMAIL;
   delete process.env.ADMIN_EMAIL;
-  delete process.env.ADMIN_USERNAME;
   try {
-    withTempEnvPath((envPath) => {
-      assert.equal(getExpectedAdminEmail(envPath), 'zsham433@gmail.com');
-    });
+    assert.equal(getExpectedAdminEmail(), 'zsham433@gmail.com');
+    process.env.NEXT_PUBLIC_ADMIN_EMAIL = 'Editor@GlowLivingDecor.com';
+    assert.equal(getExpectedAdminEmail(), 'editor@glowlivingdecor.com');
   } finally {
+    if (prevPublic !== undefined) process.env.NEXT_PUBLIC_ADMIN_EMAIL = prevPublic;
+    else delete process.env.NEXT_PUBLIC_ADMIN_EMAIL;
     if (prevEmail !== undefined) process.env.ADMIN_EMAIL = prevEmail;
-    if (prevUser !== undefined) process.env.ADMIN_USERNAME = prevUser;
+    else delete process.env.ADMIN_EMAIL;
   }
 });
 
-test('unconfigured auth rejects all credentials without hardcoded fallback', () => {
-  const prevPass = process.env.ADMIN_PASSWORD;
-  const prevHash = process.env.ADMIN_PASSWORD_HASH;
-  const prevSalt = process.env.ADMIN_PASSWORD_SALT;
-  delete process.env.ADMIN_PASSWORD;
-  delete process.env.ADMIN_PASSWORD_HASH;
-  delete process.env.ADMIN_PASSWORD_SALT;
-  try {
-    withTempEnvPath((envPath) => {
-      assert.equal(isAdminPasswordConfigured(envPath), false);
-      assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', 'any-password-here', undefined, envPath),
-        false
+test('isValidJwtShape rejects missing or malformed tokens without calling network', () => {
+  assert.equal(isValidJwtShape(''), false);
+  assert.equal(isValidJwtShape('not.a.jwt!'), false);
+  assert.equal(isValidJwtShape(fakeJwt()), true);
+});
+
+test('verifyFirebaseIdToken requires verified email and role == admin in users/{uid}', async () => {
+  const token = fakeJwt('admincase');
+
+  const unverifiedFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        users: [{ localId: 'uid-1', email: 'zsham433@gmail.com', emailVerified: false }],
+      }),
+      { status: 200 }
+    )) as unknown as typeof fetch;
+
+  const unverifiedRes = await verifyFirebaseIdToken(token, unverifiedFetch);
+  assert.equal(unverifiedRes.ok, false);
+  if (!unverifiedRes.ok) assert.equal(unverifiedRes.reason, 'unverified_email');
+
+  const nonAdminFetch = (async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'uid-user', email: 'visitor@example.com', emailVerified: true }],
+        }),
+        { status: 200 }
       );
-    });
-  } finally {
-    if (prevPass !== undefined) process.env.ADMIN_PASSWORD = prevPass;
-    if (prevHash !== undefined) process.env.ADMIN_PASSWORD_HASH = prevHash;
-    if (prevSalt !== undefined) process.env.ADMIN_PASSWORD_SALT = prevSalt;
+    }
+    if (target.includes('/users/uid-user')) {
+      return new Response(
+        JSON.stringify({
+          fields: { role: { stringValue: 'user' } },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const nonAdminRes = await verifyFirebaseIdToken(token, nonAdminFetch);
+  assert.equal(nonAdminRes.ok, false);
+  if (!nonAdminRes.ok) assert.equal(nonAdminRes.reason, 'not_admin');
+
+  const validAdminFetch = (async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'uid-admin', email: 'custom-admin@example.com', emailVerified: true }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.includes('/users/uid-admin')) {
+      return new Response(
+        JSON.stringify({
+          fields: { role: { stringValue: 'admin' } },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const validAdminRes = await verifyFirebaseIdToken(token, validAdminFetch);
+  assert.equal(validAdminRes.ok, true);
+  if (validAdminRes.ok) {
+    assert.equal(validAdminRes.uid, 'uid-admin');
+    assert.equal(validAdminRes.role, 'admin');
   }
 });
 
-test('writeServerAdminAuthRecord stores salted scrypt hash in .env.local and verifies credentials', () => {
-  const prevPass = process.env.ADMIN_PASSWORD;
-  delete process.env.ADMIN_PASSWORD;
-  try {
-    withTempEnvPath((envPath) => {
-      const samplePass = ['Test', 'Admin', '#2026!'].join('-');
-      const { passwordHash, passwordSalt } = hashPasswordWithSalt(samplePass);
-      writeServerAdminAuthRecord(
-        {
-          email: 'zsham433@gmail.com',
-          passwordHash,
-          passwordSalt,
-          updatedAt: '2026-12-15T00:00:00.000Z',
-        },
-        envPath
-      );
+test('isAuthenticatedRequest authorizes Bearer token and rejects unauthenticated requests', async () => {
+  const unauthedReq = new NextRequest('http://localhost:3000/api/admin/bootstrap');
+  assert.equal(await isAuthenticatedRequest(unauthedReq), false);
 
-      assert.equal(isAdminPasswordConfigured(envPath), true);
-      const rawFile = fs.readFileSync(envPath, 'utf8');
-      assert.equal(rawFile.includes(samplePass), false);
-      assert.equal(rawFile.includes('ADMIN_PASSWORD_HASH='), true);
+  const authedReq = new NextRequest('http://localhost:3000/api/admin/bootstrap', {
+    headers: { Authorization: `Bearer ${fakeJwt('beareradmin')}` },
+  });
+  const okFetch = (async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'uid-1', email: 'zsham433@gmail.com', emailVerified: true }],
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({ fields: { role: { stringValue: 'admin' } } }),
+      { status: 200 }
+    );
+  }) as unknown as typeof fetch;
 
-      assert.equal(
-        verifyAdminCredentials('Zsham433@gmail.com', samplePass, undefined, envPath),
-        true
-      );
-      assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', 'wrong-pass-999', undefined, envPath),
-        false
-      );
-      assert.equal(
-        verifyAdminCredentials('other@gmail.com', samplePass, undefined, envPath),
-        false
-      );
-    });
-  } finally {
-    if (prevPass !== undefined) process.env.ADMIN_PASSWORD = prevPass;
-  }
-});
-
-test('verifyAdminCredentials validates against ADMIN_PASSWORD env override', () => {
-  const prevPass = process.env.ADMIN_PASSWORD;
-  const envSecret = ['Env', 'Secret', '2026!'].join('-');
-  process.env.ADMIN_PASSWORD = envSecret;
-  try {
-    withTempEnvPath((envPath) => {
-      assert.equal(isAdminPasswordConfigured(envPath), true);
-      assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', envSecret, undefined, envPath),
-        true
-      );
-      assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', 'wrong', undefined, envPath),
-        false
-      );
-      assert.equal(
-        verifyAdminCredentials('other@gmail.com', envSecret, undefined, envPath),
-        false
-      );
-    });
-  } finally {
-    if (prevPass !== undefined) process.env.ADMIN_PASSWORD = prevPass;
-    else delete process.env.ADMIN_PASSWORD;
-  }
-});
-
-test('createSessionToken and verifySessionToken reject tampering and foreign emails', () => {
-  const token = createSessionToken('zsham433@gmail.com');
-  assert.equal(verifySessionToken(token), true);
-
-  const [payload, sig] = token.split('.');
-  const tampered = `${payload}.${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
-  assert.equal(verifySessionToken(tampered), false);
-
-  const wrongUserToken = createSessionToken('someone-else@gmail.com');
-  assert.equal(verifySessionToken(wrongUserToken), false);
+  assert.equal(await isAuthenticatedRequest(authedReq, okFetch), true);
 });
 
 test('verifyOrigin allows proxied APP_URL host while rejecting cross-site origins', () => {
   const prevAppUrl = process.env.APP_URL;
   process.env.APP_URL = 'https://ais-dev-example.asia-northeast1.run.app';
   try {
-    const missingOriginNoHeader = new NextRequest('http://localhost:3000/api/auth/login', {
+    const missingOriginNoHeader = new NextRequest('http://localhost:3000/api/auth/session', {
       method: 'POST',
       headers: { host: 'localhost:3000' },
     });
     assert.equal(verifyOrigin(missingOriginNoHeader), false);
 
-    const withHeader = new NextRequest('http://localhost:3000/api/auth/login', {
+    const withHeader = new NextRequest('http://localhost:3000/api/auth/session', {
       method: 'POST',
       headers: { host: 'localhost:3000', 'x-requested-with': 'XMLHttpRequest' },
     });
     assert.equal(verifyOrigin(withHeader), true);
 
-    const crossOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
+    const crossOrigin = new NextRequest('http://localhost:3000/api/auth/session', {
       method: 'POST',
       headers: { host: 'localhost:3000', origin: 'https://evil.example' },
     });
     assert.equal(verifyOrigin(crossOrigin), false);
 
-    const proxiedOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
+    const proxiedOrigin = new NextRequest('http://localhost:3000/api/auth/session', {
       method: 'POST',
       headers: {
         host: 'localhost:3000',
@@ -171,7 +162,7 @@ test('verifyOrigin allows proxied APP_URL host while rejecting cross-site origin
     });
     assert.equal(verifyOrigin(proxiedOrigin), true);
 
-    const sharedProxyOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
+    const sharedProxyOrigin = new NextRequest('http://localhost:3000/api/auth/session', {
       method: 'POST',
       headers: {
         host: 'localhost:3000',

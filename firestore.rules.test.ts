@@ -66,14 +66,25 @@ test('Post payload validation enforces content, title, status, and tag bounds', 
   assert.equal(tags.length, SCHEMA_LIMITS.tagsMaxCount);
 });
 
-test('firestore.rules includes default-deny, email_verified check, PII isolation, and core page protection', () => {
+test('firestore.rules includes default-deny, email_verified check, users RBAC, PII isolation, and core page protection', () => {
   const rules = fs.readFileSync('firestore.rules', 'utf8');
   assert.ok(rules.includes('allow read, write: if false;'));
   assert.ok(rules.includes('request.auth.token.email_verified == true'));
+  assert.ok(rules.includes('match /users/{uid}'));
+  assert.ok(rules.includes('isUserDocAdmin()'));
+  assert.ok(rules.includes("incoming().role == 'user'"));
   assert.ok(rules.includes('match /contactMessages/{messageId}'));
   assert.ok(rules.includes('match /newsletterSubscribers/{subscriberId}'));
   assert.ok(rules.includes('resource.data.status == \'published\' || isAdmin()'));
   for (const slug of CORE_PAGE_SLUGS) {
     assert.ok(rules.includes(`'${slug}'`), `Missing core page protection for ${slug}`);
   }
+});
+
+test('storage.rules secures /blogs/, /images/, and /uploads/ for verified admin uploads', () => {
+  const storageRules = fs.readFileSync('storage.rules', 'utf8');
+  assert.ok(storageRules.includes('allow read, write: if false;'));
+  assert.ok(storageRules.includes('match /blogs/{fileName}'));
+  assert.ok(storageRules.includes('isAdminStorageUser() && isValidImageUpload()'));
+  assert.ok(storageRules.includes("data.role == 'admin'"));
 });

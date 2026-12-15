@@ -74,9 +74,9 @@ export const CLIENT_DEFAULT_LAYOUT: LayoutSettings = {
     sidebarCategories: true,
     sidebarPopular: true,
     sidebarInstagram: true,
-    sidebarNewsletter: false,
+    sidebarNewsletter: true,
     adsEnabled: true,
-    homepageNewsletter: false,
+    homepageNewsletter: true,
     footer: true,
   },
   homepageOrder: [...DEFAULT_HOMEPAGE_ORDER],
@@ -409,7 +409,7 @@ export async function migrateJsonToFirestore(
 // --- FIREBASE STORAGE HELPERS ---
 export async function uploadImageToFirebaseStorage(
   file: File,
-  folder: 'uploads' | 'images' = 'uploads'
+  folder: 'blogs' | 'uploads' | 'images' = 'blogs'
 ): Promise<{ ok: true; url: string } | { ok: false; error: string; bucketNotReady?: boolean }> {
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
   const baseName =
@@ -448,7 +448,7 @@ export async function uploadImageToFirebaseStorage(
 
 export async function listStorageMediaUrls(): Promise<string[]> {
   const urls: string[] = [];
-  for (const folder of ['uploads', 'images']) {
+  for (const folder of ['blogs', 'uploads', 'images']) {
     try {
       const res = await listAll(ref(storage, folder));
       const folderUrls = await Promise.all(res.items.map((item) => getDownloadURL(item)));

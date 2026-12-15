@@ -21,7 +21,8 @@ interface PostPageProps {
 export async function generateMetadata({ params, searchParams }: PostPageProps): Promise<Metadata> {
   const db = await readDb();
   const post = db.posts.find((p) => p.slug === params.slug);
-  const isAdminPreview = searchParams?.preview === '1' && isAuthenticatedServerCookies();
+  const isAdminPreview =
+    searchParams?.preview === '1' && (await isAuthenticatedServerCookies());
   if (!post || (post.status === 'draft' && !isAdminPreview)) {
     return { title: `Article Not Found | ${db.settings.siteTitle}` };
   }
@@ -49,7 +50,8 @@ export async function generateMetadata({ params, searchParams }: PostPageProps):
 export default async function SinglePostPage({ params, searchParams }: PostPageProps) {
   const db = await readDb();
   const post = db.posts.find((p) => p.slug === params.slug);
-  const isAdminPreview = searchParams?.preview === '1' && isAuthenticatedServerCookies();
+  const isAdminPreview =
+    searchParams?.preview === '1' && (await isAuthenticatedServerCookies());
 
   if (!post || (post.status === 'draft' && !isAdminPreview)) {
     notFound();

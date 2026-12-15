@@ -3,7 +3,7 @@ import { isAuthenticatedRequest, verifyOrigin } from '@/lib/auth';
 import { readAdsTxt, writeAdsTxt } from '@/lib/db';
 
 export async function GET(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const content = await readAdsTxt();
@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (!verifyOrigin(req)) {

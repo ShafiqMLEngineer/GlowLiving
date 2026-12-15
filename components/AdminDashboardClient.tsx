@@ -104,8 +104,6 @@ interface AdminDashboardClientProps {
   localMediaFiles: string[];
   adminMeta: {
     email: string;
-    envPasswordLocked: boolean;
-    passwordUpdatedAt?: string;
   };
   authToken: string | null;
   onServerLogout: () => Promise<void>;
@@ -120,8 +118,16 @@ export default function AdminDashboardClient({
   onServerLogout,
 }: AdminDashboardClientProps) {
   const router = useRouter();
-  const { user, authReady, isAdminUser, adminCheckLoading, signInWithGoogle, signOutUser } =
-    useFirebase();
+  const {
+    user,
+    authReady,
+    isAdminUser,
+    adminCheckLoading,
+    signInWithGoogle,
+    signOutUser,
+    sendPasswordReset,
+    updateUserPassword,
+  } = useFirebase();
 
   const [firebaseSyncError, setFirebaseSyncError] = useState<string | null>(null);
   const [firebaseConnecting, setFirebaseConnecting] = useState(false);
@@ -155,6 +161,7 @@ export default function AdminDashboardClient({
   const [postTagsInput, setPostTagsInput] = useState('');
   const [postDirty, setPostDirty] = useState(false);
   const [savingPost, setSavingPost] = useState(false);
+  const [notifySubscribersOnPublish, setNotifySubscribersOnPublish] = useState(false);
   const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
   const [previewPost, setPreviewPost] = useState<Partial<PostItem> | null>(null);
   const [showMediaPickerForPost, setShowMediaPickerForPost] = useState(false);
@@ -260,8 +267,8 @@ export default function AdminDashboardClient({
       showNotice('Please enter your current and new passwords.', 'error');
       return;
     }
-    if (newPasswordInput.length < 10) {
-      showNotice('New password must be at least 10 characters long.', 'error');
+    if (newPasswordInput.length < 8) {
+      showNotice('New password must be at least 8 characters long.', 'error');
       return;
     }
     if (newPasswordInput !== confirmNewPasswordInput) {
@@ -271,35 +278,36 @@ export default function AdminDashboardClient({
 
     setSavingPassword(true);
     try {
-      const headers: HeadersInit = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      };
-      if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`;
-      }
-      const res = await fetch('/api/admin/account', {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({
-          currentPassword: currentPasswordInput,
-          newPassword: newPasswordInput,
-        }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        showNotice(payload.error || 'Could not update password.', 'error');
-        return;
-      }
+      await updateUserPassword(currentPasswordInput, newPasswordInput);
       setCurrentPasswordInput('');
       setNewPasswordInput('');
       setConfirmNewPasswordInput('');
-      showNotice('Admin login password updated.');
-    } catch {
-      showNotice('Network error while updating password.', 'error');
+      showNotice('Firebase Auth administrator password updated.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not update Firebase Auth password.';
+      showNotice(
+        msg.includes('wrong-password') || msg.includes('invalid-credential')
+          ? 'Current password is incorrect.'
+          : msg.includes('requires-recent-login')
+            ? 'For security, please sign out and sign back in before changing your password.'
+            : msg,
+        'error'
+      );
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const handleSendAdminPasswordReset = async () => {
+    const targetEmail = user?.email || adminMeta.email;
+    try {
+      await sendPasswordReset(targetEmail);
+      showNotice(`Password reset email sent to ${targetEmail}.`);
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : 'Could not send password reset email.',
+        'error'
+      );
     }
   };
 
@@ -366,7 +374,7 @@ export default function AdminDashboardClient({
 
   const uploadFile = async (file: File): Promise<string | null> => {
     try {
-      const result = await uploadImageToFirebaseStorage(file, 'uploads');
+      const result = await uploadImageToFirebaseStorage(file, 'blogs');
       if (!result.ok) {
         if (result.bucketNotReady) {
           setStorageBucketWarning(result.error);
@@ -376,7 +384,7 @@ export default function AdminDashboardClient({
       }
       setStorageBucketWarning(null);
       setMediaFiles((prev) => Array.from(new Set([result.url, ...prev])));
-      showNotice('Image uploaded to Firebase Storage!');
+      showNotice('Image uploaded to Firebase Storage (/blogs/)!');
       return result.url;
     } catch (err) {
       showNotice(
@@ -403,6 +411,7 @@ export default function AdminDashboardClient({
     const proceed = () => {
       setEditingPost(postDraft);
       setPostTagsInput(tagsString);
+      setNotifySubscribersOnPublish(!postDraft.id);
       setPostDirty(false);
       setShowMediaPickerForPost(false);
     };
@@ -455,11 +464,43 @@ export default function AdminDashboardClient({
       setEditingPost(null);
       setPostDirty(false);
       router.refresh();
-      showNotice(
-        payload.status === 'draft'
-          ? 'Post saved as Draft in Firestore.'
-          : 'Post saved to Firestore and published!'
-      );
+
+      if (result.post.status === 'published' && notifySubscribersOnPublish) {
+        const freshToken = (await user?.getIdToken()) || authToken;
+        try {
+          const notifyHeaders: HeadersInit = {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          };
+          if (freshToken) {
+            notifyHeaders.Authorization = `Bearer ${freshToken}`;
+          }
+          const notifyRes = await fetch('/api/newsletter/notify', {
+            method: 'POST',
+            headers: notifyHeaders,
+            credentials: 'include',
+            body: JSON.stringify({
+              post: {
+                title: result.post.title,
+                slug: result.post.slug,
+                excerpt: result.post.excerpt,
+                category: result.post.category,
+                imageUrl: result.post.imageUrl,
+              },
+            }),
+          });
+          const notifyJson = (await notifyRes.json().catch(() => ({}))) as { message?: string };
+          showNotice(notifyJson.message || 'Post published & newsletter notification processed!');
+        } catch {
+          showNotice('Post published to Firestore!');
+        }
+      } else {
+        showNotice(
+          payload.status === 'draft'
+            ? 'Post saved as Draft in Firestore.'
+            : 'Post saved to Firestore and published!'
+        );
+      }
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Could not save post.', 'error');
     } finally {
@@ -1722,6 +1763,16 @@ export default function AdminDashboardClient({
                           />
                           <span>Show in Trending Grid</span>
                         </label>
+                        {(editingPost.status || 'published') === 'published' && (
+                          <label className="inline-flex items-center gap-2 cursor-pointer text-[#5E6E5F] font-medium">
+                            <input
+                              type="checkbox"
+                              checked={notifySubscribersOnPublish}
+                              onChange={(e) => setNotifySubscribersOnPublish(e.target.checked)}
+                            />
+                            <span>Email newsletter subscribers on publish</span>
+                          </label>
+                        )}
                       </div>
 
                       {/* Existing Post Comments Moderation */}
@@ -3013,7 +3064,7 @@ export default function AdminDashboardClient({
                     </button>
                   </form>
 
-                  {/* Admin Account Security & Password */}
+                  {/* Admin Account Security & Password (Firebase Authentication) */}
                   <div className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
@@ -3021,8 +3072,9 @@ export default function AdminDashboardClient({
                           Admin Security &amp; Password
                         </h3>
                         <p className="text-xs text-[#6B6266] mt-1">
-                          Dashboard locked to administrator email{' '}
-                          <strong>{adminMeta.email}</strong>.
+                          Signed in via Firebase Authentication as{' '}
+                          <strong>{user?.email || adminMeta.email}</strong>
+                          {user?.uid ? ` (users/${user.uid} · role: admin)` : ''}.
                         </p>
                       </div>
                       <span
@@ -3033,83 +3085,82 @@ export default function AdminDashboardClient({
                         }`}
                       >
                         {isAdminUser
-                          ? `Firebase Sync: ${user?.email || adminMeta.email}`
-                          : 'Firebase Sync: Not Connected'}
+                          ? `Firebase Admin Verified`
+                          : 'Firebase Admin Not Connected'}
                       </span>
                     </div>
 
-                    {adminMeta.envPasswordLocked ? (
-                      <p className="text-xs text-[#6B6266]">
-                        Admin password is managed by the{' '}
-                        <code className="px-1.5 py-0.5 rounded bg-[#FFF0F5]">ADMIN_PASSWORD</code>{' '}
-                        environment secret.
-                      </p>
-                    ) : (
-                      <form
-                        onSubmit={handleChangeAdminPassword}
-                        className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-[#2B2B2B]/10"
-                      >
-                        <div>
-                          <label
-                            htmlFor="settings-current-password"
-                            className="block text-xs font-medium mb-1"
-                          >
-                            Current Password
-                          </label>
-                          <input
-                            id="settings-current-password"
-                            type="password"
-                            value={currentPasswordInput}
-                            onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                            autoComplete="current-password"
-                            className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor="settings-new-password"
-                            className="block text-xs font-medium mb-1"
-                          >
-                            New Password (10+ chars)
-                          </label>
-                          <input
-                            id="settings-new-password"
-                            type="password"
-                            minLength={10}
-                            value={newPasswordInput}
-                            onChange={(e) => setNewPasswordInput(e.target.value)}
-                            autoComplete="new-password"
-                            className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor="settings-confirm-password"
-                            className="block text-xs font-medium mb-1"
-                          >
-                            Confirm New Password
-                          </label>
-                          <input
-                            id="settings-confirm-password"
-                            type="password"
-                            minLength={10}
-                            value={confirmNewPasswordInput}
-                            onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
-                            autoComplete="new-password"
-                            className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
-                          />
-                        </div>
-                        <div className="md:col-span-3">
-                          <button
-                            type="submit"
-                            disabled={savingPassword}
-                            className="px-5 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] cursor-pointer disabled:opacity-50"
-                          >
-                            {savingPassword ? 'Updating Password...' : 'Update Admin Password'}
-                          </button>
-                        </div>
-                      </form>
-                    )}
+                    <form
+                      onSubmit={handleChangeAdminPassword}
+                      className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-[#2B2B2B]/10"
+                    >
+                      <div>
+                        <label
+                          htmlFor="settings-current-password"
+                          className="block text-xs font-medium mb-1"
+                        >
+                          Current Password
+                        </label>
+                        <input
+                          id="settings-current-password"
+                          type="password"
+                          value={currentPasswordInput}
+                          onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                          autoComplete="current-password"
+                          className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="settings-new-password"
+                          className="block text-xs font-medium mb-1"
+                        >
+                          New Password (8+ chars)
+                        </label>
+                        <input
+                          id="settings-new-password"
+                          type="password"
+                          minLength={8}
+                          value={newPasswordInput}
+                          onChange={(e) => setNewPasswordInput(e.target.value)}
+                          autoComplete="new-password"
+                          className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="settings-confirm-password"
+                          className="block text-xs font-medium mb-1"
+                        >
+                          Confirm New Password
+                        </label>
+                        <input
+                          id="settings-confirm-password"
+                          type="password"
+                          minLength={8}
+                          value={confirmNewPasswordInput}
+                          onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
+                          autoComplete="new-password"
+                          className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
+                        />
+                      </div>
+                      <div className="md:col-span-3 flex flex-wrap items-center gap-3">
+                        <button
+                          type="submit"
+                          disabled={savingPassword}
+                          className="px-5 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] cursor-pointer disabled:opacity-50"
+                        >
+                          {savingPassword ? 'Updating Password...' : 'Update Firebase Password'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSendAdminPasswordReset}
+                          className="px-4 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs font-medium hover:bg-[#FFF0F5] cursor-pointer"
+                        >
+                          Send Password Reset Email
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 </div>
               )}

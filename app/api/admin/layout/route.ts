@@ -5,7 +5,7 @@ import { DEFAULT_LAYOUT_SETTINGS, readDb, writeDb } from '@/lib/db';
 import { LayoutSettings } from '@/types/blog';
 
 export async function PUT(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (!verifyOrigin(req)) {

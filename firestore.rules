@@ -35,9 +35,15 @@ service cloud.firestore {
       );
     }
 
+    function isUserDocAdmin() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
     function isAdmin() {
       return isVerifiedUser() && (
         isBootstrapAdminEmail() ||
+        isUserDocAdmin() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -51,6 +57,16 @@ service cloud.firestore {
     }
 
     // --- ENTITY VALIDATION HELPERS ---
+    function isValidUserAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && isReqString(data, 'email', 3, 120)
+        && data.role in ['admin', 'user']
+        && data.createdAt is timestamp;
+    }
+
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'createdAt'])
         && data.keys().hasOnly(['uid', 'email', 'createdAt'])
@@ -219,6 +235,29 @@ service cloud.firestore {
     match /test/connection {
       allow get: if true;
       allow list, write: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserAccount(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == uid && incoming().uid == request.auth.uid && (
+            (isBootstrapAdminEmail() && incoming().role == 'admin') ||
+            incoming().role == 'user'
+          ))
+        );
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidUserAccount(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isAdmin() && isValidId(uid);
     }
 
     match /admins/{uid} {

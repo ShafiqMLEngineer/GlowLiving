@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import AdSlot from '@/components/AdSlot';
+import NewsletterBox from '@/components/NewsletterBox';
 import { BannerAdItem, CategoryItem, PostItem, SiteSettings } from '@/types/blog';
 
 interface SidebarProps {
@@ -32,6 +33,7 @@ export default function Sidebar({
   const showCategories = sections?.sidebarCategories ?? true;
   const showPopular = sections?.sidebarPopular ?? true;
   const showInstagram = sections?.sidebarInstagram ?? true;
+  const showNewsletter = sections?.sidebarNewsletter ?? true;
   const adsEnabled = sections?.adsEnabled ?? true;
 
   const publishedPopular = popularPosts.filter((p) => p.status !== 'draft');
@@ -149,6 +151,17 @@ export default function Sidebar({
             {settings.instagramHandle}
           </div>
         </div>
+      )}
+
+      {/* Newsletter Subscription Box */}
+      {showNewsletter && (
+        <NewsletterBox
+          title={layout?.newsletterTitle}
+          subtitle={layout?.newsletterSubtitle}
+          surfaceWhite={settings.surfaceWhite}
+          blushBg={settings.blushBg}
+          charcoalInk={settings.charcoalInk}
+        />
       )}
 
       {/* Sidebar Ad Slot */}

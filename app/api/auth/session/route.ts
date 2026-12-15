@@ -1,20 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   buildSessionCookieHeader,
+  extractAdminTokenFromRequest,
   getExpectedAdminEmail,
-  isAdminPasswordConfigured,
-  isAuthenticatedRequest,
-  isEnvPasswordLocked,
+  verifyAdminRequest,
+  verifyFirebaseIdToken,
   verifyOrigin,
 } from '@/lib/auth';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(req: NextRequest) {
-  const authenticated = isAuthenticatedRequest(req);
+  const result = await verifyAdminRequest(req);
   return NextResponse.json({
-    authenticated,
-    passwordConfigured: isAdminPasswordConfigured(),
-    envPasswordLocked: isEnvPasswordLocked(),
-    ...(authenticated ? { email: getExpectedAdminEmail() } : {}),
+    authenticated: result.ok,
+    expectedAdminEmail: getExpectedAdminEmail(),
+    ...(result.ok ? { uid: result.uid, email: result.email, role: result.role } : { reason: result.reason }),
   });
 }
 
@@ -22,7 +23,46 @@ export async function POST(req: NextRequest) {
   if (!verifyOrigin(req)) {
     return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
   }
-  const res = NextResponse.json({ ok: true });
+
+  let action: string | undefined;
+  let bodyToken: string | undefined;
+  try {
+    const body = (await req.json()) as { action?: string; idToken?: string };
+    action = body.action;
+    bodyToken = body.idToken;
+  } catch {
+    // Empty body defaults to logout if no token header is present
+  }
+
+  const token = bodyToken || extractAdminTokenFromRequest(req);
+  if (action === 'logout' || !token) {
+    const res = NextResponse.json({ ok: true, authenticated: false });
+    res.headers.append('Set-Cookie', buildSessionCookieHeader(req, '', 0));
+    return res;
+  }
+
+  const verified = await verifyFirebaseIdToken(token);
+  if (!verified.ok) {
+    const status = verified.reason === 'not_admin' || verified.reason === 'unverified_email' ? 403 : 401;
+    return NextResponse.json({ error: 'Unauthorized', reason: verified.reason }, { status });
+  }
+
+  const res = NextResponse.json({
+    ok: true,
+    authenticated: true,
+    uid: verified.uid,
+    email: verified.email,
+    role: verified.role,
+  });
+  res.headers.append('Set-Cookie', buildSessionCookieHeader(req, token, 3600));
+  return res;
+}
+
+export async function DELETE(req: NextRequest) {
+  if (!verifyOrigin(req)) {
+    return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 });
+  }
+  const res = NextResponse.json({ ok: true, authenticated: false });
   res.headers.append('Set-Cookie', buildSessionCookieHeader(req, '', 0));
   return res;
 }

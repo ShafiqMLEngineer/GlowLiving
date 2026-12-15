@@ -18,12 +18,16 @@ export async function generateMetadata(): Promise<Metadata> {
     process.env.APP_URL ||
     'http://localhost:3000';
 
+  const ogImage = db.settings.banner1?.imageUrl || db.settings.logoUrl || undefined;
+
   return {
     metadataBase: new URL(baseUrl),
     title: db.settings.seoTitle || db.settings.siteTitle,
     description: db.settings.seoDescription || db.settings.tagline,
     icons: {
       icon: db.settings.faviconUrl || '/favicon.svg',
+      shortcut: db.settings.faviconUrl || '/favicon.svg',
+      apple: db.settings.faviconUrl || '/favicon.svg',
     },
     alternates: {
       types: {
@@ -35,6 +39,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title: db.settings.seoTitle || db.settings.siteTitle,
       description: db.settings.seoDescription || db.settings.tagline,
       siteName: db.settings.siteTitle,
+      ...(ogImage ? { images: [{ url: ogImage }] } : {}),
     },
     twitter: {
       card: 'summary_large_image',

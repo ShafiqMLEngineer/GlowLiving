@@ -4,7 +4,7 @@ import { isAuthenticatedRequest, verifyOrigin } from '@/lib/auth';
 import { readDb, writeDb } from '@/lib/db';
 
 export async function DELETE(req: NextRequest) {
-  if (!isAuthenticatedRequest(req)) {
+  if (!(await isAuthenticatedRequest(req))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (!verifyOrigin(req)) {

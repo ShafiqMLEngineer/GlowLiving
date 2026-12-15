@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         writes: [
           {
+            currentDocument: { exists: false },
             update: {
               name: docName,
               fields: {
@@ -37,10 +38,30 @@ export async function POST(req: NextRequest) {
     });
 
     if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (res.status === 409 || errText.includes('ALREADY_EXISTS')) {
+        return NextResponse.json(
+          {
+            ok: true,
+            alreadySubscribed: true,
+            id: validated.docId,
+            message: "You're already subscribed to our weekly journal!",
+          },
+          { status: 200 }
+        );
+      }
       return NextResponse.json({ error: 'Failed to save subscription.' }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true, id: validated.docId }, { status: 201 });
+    return NextResponse.json(
+      {
+        ok: true,
+        alreadySubscribed: false,
+        id: validated.docId,
+        message: 'Thank you for subscribing! Watch your inbox for our next edit.',
+      },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json({ error: 'Failed to subscribe.' }, { status: 500 });
   }

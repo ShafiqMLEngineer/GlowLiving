@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { getExpectedAdminEmail, isEnvPasswordLocked, readServerAdminAuthRecord } from '@/lib/auth';
+import { getExpectedAdminEmail } from '@/lib/auth';
 import { readAdsTxt, readLocalSeedDb } from '@/lib/db';
 import { BlogDatabase } from '@/types/blog';
 
@@ -25,8 +25,6 @@ export interface AdminBootstrapPayload {
   localMediaFiles: string[];
   adminMeta: {
     email: string;
-    envPasswordLocked: boolean;
-    passwordUpdatedAt?: string;
   };
 }
 
@@ -40,7 +38,6 @@ export async function getAuthenticatedAdminBootstrap(): Promise<AdminBootstrapPa
       ...listPublicMediaDir(path.join('assets', 'aistudio'), '/assets/aistudio'),
     ])
   );
-  const authRecord = readServerAdminAuthRecord();
 
   return {
     seedData: safeSeed,
@@ -48,8 +45,6 @@ export async function getAuthenticatedAdminBootstrap(): Promise<AdminBootstrapPa
     localMediaFiles,
     adminMeta: {
       email: getExpectedAdminEmail(),
-      envPasswordLocked: isEnvPasswordLocked(),
-      passwordUpdatedAt: authRecord?.updatedAt,
     },
   };
 }

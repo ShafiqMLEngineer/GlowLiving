@@ -21,7 +21,9 @@
     --color-emerald-50: oklch(97.9% 0.021 166.113);
     --color-emerald-200: oklch(90.5% 0.093 164.15);
     --color-emerald-800: oklch(43.2% 0.095 166.913);
+    --color-emerald-900: oklch(37.8% 0.077 168.94);
     --color-rose-50: oklch(96.9% 0.015 12.422);
+    --color-rose-100: oklch(94.1% 0.03 12.58);
     --color-rose-200: oklch(89.2% 0.058 10.001);
     --color-rose-300: oklch(81% 0.117 11.638);
     --color-rose-700: oklch(51.4% 0.222 16.935);
@@ -313,6 +315,9 @@
   .my-3 {
     margin-block: calc(var(--spacing) * 3);
   }
+  .my-4 {
+    margin-block: calc(var(--spacing) * 4);
+  }
   .my-5 {
     margin-block: calc(var(--spacing) * 5);
   }
@@ -481,6 +486,9 @@
   .h-full {
     height: 100%;
   }
+  .h-px {
+    height: 1px;
+  }
   .max-h-44 {
     max-height: calc(var(--spacing) * 44);
   }
@@ -513,6 +521,9 @@
   }
   .w-4 {
     width: calc(var(--spacing) * 4);
+  }
+  .w-5 {
+    width: calc(var(--spacing) * 5);
   }
   .w-6 {
     width: calc(var(--spacing) * 6);
@@ -849,6 +860,9 @@
   }
   .bg-\[\#2B2B2B\] {
     background-color: #2B2B2B;
+  }
+  .bg-\[\#2B2B2B\]\/10 {
+    background-color: color-mix(in oklab, #2B2B2B 10%, transparent);
   }
   .bg-\[\#2B2B2B\]\/80 {
     background-color: color-mix(in oklab, #2B2B2B 80%, transparent);
@@ -1228,6 +1242,9 @@
   .text-emerald-800 {
     color: var(--color-emerald-800);
   }
+  .text-emerald-900 {
+    color: var(--color-emerald-900);
+  }
   .text-neutral-600 {
     color: var(--color-neutral-600);
   }
@@ -1463,6 +1480,9 @@
     .hover\:bg-rose-50:hover {
       background-color: var(--color-rose-50);
     }
+    .hover\:bg-rose-100:hover {
+      background-color: var(--color-rose-100);
+    }
     .hover\:bg-rose-700:hover {
       background-color: var(--color-rose-700);
     }
@@ -1696,17 +1716,6 @@
     overflow-x: clip;
   }
 }
-@keyframes bbRouteFadeIn {
-  from {
-    opacity: 0.72;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.bb-route-enter {
-  animation: bbRouteFadeIn 160ms ease-out both;
-}
 .bb-prose h2 {
   font-family: var(--font-playfair), Georgia, serif;
   font-size: 1.35rem;
@@ -1715,6 +1724,7 @@
   margin-top: 1.75rem;
   margin-bottom: 0.75rem;
   line-height: 1.3;
+  scroll-margin-top: 96px;
 }
 .bb-prose h3 {
   font-family: var(--font-playfair), Georgia, serif;

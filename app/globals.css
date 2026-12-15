@@ -31,18 +31,7 @@
   }
 }
 
-@keyframes bbRouteFadeIn {
-  from {
-    opacity: 0.72;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.bb-route-enter {
-  animation: bbRouteFadeIn 160ms ease-out both;
-}
+/* Smooth static shell without layout-shifting opacity keyframes */
 
 .bb-prose h2 {
   font-family: var(--font-playfair), Georgia, serif;
@@ -52,6 +41,7 @@
   margin-top: 1.75rem;
   margin-bottom: 0.75rem;
   line-height: 1.3;
+  scroll-margin-top: 96px;
 }
 
 .bb-prose h3 {

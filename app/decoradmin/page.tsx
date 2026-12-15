@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function DecorAdminPage() {
-  const authenticated = isAuthenticatedServerCookies();
+  const authenticated = await isAuthenticatedServerCookies();
   const initialData = authenticated ? await getAuthenticatedAdminBootstrap() : null;
 
   return (
