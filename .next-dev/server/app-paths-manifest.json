@@ -1,0 +1,6 @@
+{
+  "/page": "app/page.js",
+  "/decoradmin/page": "app/decoradmin/page.js",
+  "/api/newsletter/route": "app/api/newsletter/route.js",
+  "/contact/page": "app/contact/page.js"
+}

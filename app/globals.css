@@ -1,0 +1,121 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-playfair: 'Playfair Display';
+    --font-poppins: 'Poppins';
+    --bb-blush: #FFF0F5;
+    --bb-white: #FFFFFF;
+    --bb-charcoal: #2B2B2B;
+    --bb-sage: #8A9A8B;
+    --bb-badge: #FCE4EC;
+  }
+
+  html {
+    background-color: var(--bb-blush);
+    color: var(--bb-charcoal);
+    scroll-behavior: auto;
+    scrollbar-gutter: stable;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-playfair), Georgia, serif;
+    text-wrap: balance;
+  }
+
+  body {
+    font-family: var(--font-poppins), system-ui, -apple-system, sans-serif;
+    background-color: var(--bb-blush);
+    color: var(--bb-charcoal);
+    overflow-x: clip;
+  }
+}
+
+@keyframes bbRouteFadeIn {
+  from {
+    opacity: 0.72;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.bb-route-enter {
+  animation: bbRouteFadeIn 160ms ease-out both;
+}
+
+.bb-prose h2 {
+  font-family: var(--font-playfair), Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--bb-charcoal);
+  margin-top: 1.75rem;
+  margin-bottom: 0.75rem;
+  line-height: 1.3;
+}
+
+.bb-prose h3 {
+  font-family: var(--font-playfair), Georgia, serif;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--bb-charcoal);
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.bb-prose p {
+  margin-bottom: 1rem;
+  line-height: 1.8;
+  color: rgba(43, 43, 43, 0.9);
+  font-size: 0.95rem;
+}
+
+.bb-prose ul, .bb-prose ol {
+  margin: 0.75rem 0 1.25rem;
+  padding-left: 1.25rem;
+  font-size: 0.9375rem;
+  color: rgba(43, 43, 43, 0.9);
+}
+
+.bb-prose ul {
+  list-style-type: disc;
+}
+
+.bb-prose ol {
+  list-style-type: decimal;
+}
+
+.bb-prose li {
+  margin-bottom: 0.45rem;
+  line-height: 1.7;
+}
+
+.bb-prose a {
+  color: #5E6E5F;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bb-prose blockquote {
+  background-color: var(--bb-blush);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+  margin: 1.25rem 0;
+  font-style: italic;
+}
+
+.bb-prose img {
+  border-radius: 12px;
+  max-width: 100%;
+  height: auto;
+  margin: 1.25rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

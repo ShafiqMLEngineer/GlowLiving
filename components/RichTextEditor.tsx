@@ -1,0 +1,362 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bold,
+  Code,
+  Heading2,
+  Heading3,
+  ImagePlus,
+  Italic,
+  Link2,
+  List,
+  Quote,
+} from 'lucide-react';
+
+interface RichTextEditorProps {
+  value: string;
+  onChange: (html: string) => void;
+  onUploadImage?: (file: File) => Promise<string | null>;
+}
+
+export default function RichTextEditor({
+  value,
+  onChange,
+  onUploadImage,
+}: RichTextEditorProps) {
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const lastEmittedRef = useRef<string>('');
+  const prevSourceModeRef = useRef<boolean>(false);
+
+  const [sourceMode, setSourceMode] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  // Sync external prop changes or returning from HTML source mode without clobbering active typing cursor
+  useEffect(() => {
+    const exitedSourceMode = prevSourceModeRef.current && !sourceMode;
+    prevSourceModeRef.current = sourceMode;
+
+    if (!sourceMode && editorRef.current) {
+      const normalized = value || '';
+      if (
+        exitedSourceMode ||
+        (normalized !== lastEmittedRef.current && editorRef.current.innerHTML !== normalized)
+      ) {
+        editorRef.current.innerHTML = normalized;
+        lastEmittedRef.current = normalized;
+      }
+    }
+  }, [value, sourceMode]);
+
+  const emitChange = (html: string) => {
+    lastEmittedRef.current = html;
+    onChange(html);
+  };
+
+  const saveSelection = () => {
+    if (typeof window === 'undefined' || !editorRef.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (editorRef.current.contains(range.commonAncestorContainer)) {
+      savedRangeRef.current = range.cloneRange();
+    }
+  };
+
+  const restoreSelection = (): Range | null => {
+    if (typeof window === 'undefined' || !editorRef.current) return null;
+    const sel = window.getSelection();
+    const saved = savedRangeRef.current;
+    if (saved && editorRef.current.contains(saved.commonAncestorContainer)) {
+      sel?.removeAllRanges();
+      sel?.addRange(saved);
+      return saved;
+    }
+    return null;
+  };
+
+  const exec = (cmd: string, arg?: string) => {
+    if (sourceMode) return;
+    editorRef.current?.focus();
+    restoreSelection();
+    document.execCommand(cmd, false, arg);
+    if (editorRef.current) {
+      saveSelection();
+      emitChange(editorRef.current.innerHTML);
+    }
+  };
+
+  const handleApplyLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = linkUrl.trim();
+    if (!/^(\/|https?:\/\/)/i.test(trimmed)) {
+      setLinkError('URL must start with https://, http://, or /');
+      return;
+    }
+    setLinkError(null);
+    exec('createLink', trimmed);
+    setLinkUrl('');
+    setLinkOpen(false);
+  };
+
+  const insertUploadedImageAtCaret = (uploadedUrl: string, altText: string) => {
+    if (!editorRef.current) return;
+    editorRef.current.focus();
+
+    const img = document.createElement('img');
+    img.src = uploadedUrl;
+    img.alt = altText.replace(/\.[^.]+$/, '') || 'Editorial image';
+    img.className = 'rounded-xl my-3 max-w-full h-auto';
+
+    const range = restoreSelection();
+    if (range) {
+      range.deleteContents();
+      const spacer = document.createTextNode('\u00A0');
+      range.insertNode(spacer);
+      range.insertNode(img);
+      range.setStartAfter(spacer);
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      savedRangeRef.current = range.cloneRange();
+    } else {
+      const wrapper = document.createElement('p');
+      wrapper.appendChild(img);
+      editorRef.current.appendChild(wrapper);
+      const after = document.createElement('p');
+      after.innerHTML = '<br>';
+      editorRef.current.appendChild(after);
+    }
+
+    emitChange(editorRef.current.innerHTML);
+  };
+
+  const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onUploadImage) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const uploadedUrl = await onUploadImage(file);
+      if (!uploadedUrl) {
+        setUploadError('Image upload did not return a URL. Please verify Firebase Storage is enabled.');
+        return;
+      }
+      if (sourceMode) {
+        const imgTag = `\n<p><img src="${uploadedUrl}" alt="${file.name.replace(/\.[^.]+$/, '')}" /></p>\n`;
+        emitChange(`${value || ''}${imgTag}`);
+      } else {
+        insertUploadedImageAtCaret(uploadedUrl, file.name);
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Could not upload image.');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const toggleSourceMode = () => {
+    if (!sourceMode && editorRef.current) {
+      emitChange(editorRef.current.innerHTML);
+    }
+    setSourceMode((v) => !v);
+  };
+
+  return (
+    <div className="border border-[#2B2B2B]/15 rounded-xl overflow-hidden bg-white">
+      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 bg-[#FFF0F5] border-b border-[#2B2B2B]/10">
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('formatBlock', '<h2>')}
+          disabled={sourceMode}
+          title="Section Heading (H2)"
+          className="px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-white cursor-pointer flex items-center gap-1 disabled:opacity-40"
+        >
+          <Heading2 className="w-3.5 h-3.5" />
+          <span>H2</span>
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('formatBlock', '<h3>')}
+          disabled={sourceMode}
+          title="Subheading (H3)"
+          className="px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-white cursor-pointer flex items-center gap-1 disabled:opacity-40"
+        >
+          <Heading3 className="w-3.5 h-3.5" />
+          <span>H3</span>
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('bold')}
+          disabled={sourceMode}
+          title="Bold"
+          className="p-1.5 rounded-lg hover:bg-white cursor-pointer disabled:opacity-40"
+        >
+          <Bold className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('italic')}
+          disabled={sourceMode}
+          title="Italic"
+          className="p-1.5 rounded-lg hover:bg-white cursor-pointer disabled:opacity-40"
+        >
+          <Italic className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('insertUnorderedList')}
+          disabled={sourceMode}
+          title="Bullet List"
+          className="p-1.5 rounded-lg hover:bg-white cursor-pointer disabled:opacity-40"
+        >
+          <List className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec('formatBlock', '<blockquote>')}
+          disabled={sourceMode}
+          title="Quote"
+          className="p-1.5 rounded-lg hover:bg-white cursor-pointer disabled:opacity-40"
+        >
+          <Quote className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onClick={() => {
+            saveSelection();
+            setLinkError(null);
+            setLinkOpen((v) => !v);
+          }}
+          disabled={sourceMode}
+          title="Insert Link"
+          className={`p-1.5 rounded-lg hover:bg-white cursor-pointer disabled:opacity-40 ${
+            linkOpen ? 'bg-white' : ''
+          }`}
+        >
+          <Link2 className="w-3.5 h-3.5" />
+        </button>
+        {onUploadImage && (
+          <>
+            <button
+              type="button"
+              disabled={uploading}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                saveSelection();
+              }}
+              onClick={() => {
+                saveSelection();
+                setUploadError(null);
+                fileInputRef.current?.click();
+              }}
+              title="Upload Image to Firebase Storage & Insert"
+              className="px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-white cursor-pointer flex items-center gap-1 disabled:opacity-40"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>{uploading ? 'Uploading...' : 'Image'}</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageFile}
+              className="hidden"
+            />
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={toggleSourceMode}
+          className={`ml-auto px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1 ${
+            sourceMode ? 'bg-[#2B2B2B] text-white' : 'hover:bg-white'
+          }`}
+        >
+          <Code className="w-3.5 h-3.5" />
+          <span>{sourceMode ? 'Visual Editor' : 'HTML Source'}</span>
+        </button>
+      </div>
+
+      {uploadError && (
+        <div className="px-3 py-2 bg-rose-50 border-b border-rose-200 text-[11px] text-rose-800">
+          {uploadError}
+        </div>
+      )}
+
+      {linkOpen && !sourceMode && (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-[#FFF0F5]/60 border-b border-[#2B2B2B]/10">
+          <input
+            type="url"
+            value={linkUrl}
+            onChange={(e) => setLinkUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleApplyLink(e);
+              }
+            }}
+            placeholder="https://example.com or /post/slug"
+            className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-[#2B2B2B]/15 text-xs bg-white outline-none focus:border-[#8A9A8B]"
+          />
+          <button
+            type="button"
+            onClick={handleApplyLink}
+            className="px-3 py-1.5 rounded-lg bg-[#2B2B2B] text-white text-xs font-medium cursor-pointer"
+          >
+            Apply Link
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLinkOpen(false);
+              setLinkError(null);
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-[#2B2B2B]/15 text-xs bg-white cursor-pointer"
+          >
+            Cancel
+          </button>
+          {linkError && <span className="w-full text-[11px] text-rose-700">{linkError}</span>}
+        </div>
+      )}
+
+      {sourceMode ? (
+        <textarea
+          rows={12}
+          value={value}
+          onChange={(e) => emitChange(e.target.value)}
+          className="w-full p-4 font-mono text-xs outline-none bg-white"
+        />
+      ) : (
+        <div
+          ref={editorRef}
+          contentEditable
+          suppressContentEditableWarning
+          onInput={(e) => emitChange(e.currentTarget.innerHTML)}
+          onKeyUp={saveSelection}
+          onMouseUp={saveSelection}
+          onBlur={saveSelection}
+          className="min-h-[260px] p-4 outline-none bb-prose text-sm"
+        />
+      )}
+    </div>
+  );
+}

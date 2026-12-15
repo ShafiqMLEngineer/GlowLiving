@@ -1,0 +1,309 @@
+{
+  "settings": {
+    "siteTitle": "Glow Living Decor",
+    "tagline": "Sunlit interiors, serene home decor, garden corners & effortless beauty rituals.",
+    "logoUrl": "/assets/aistudio/bb437a34-7b80-4448-a03e-829ec393ded4_removalai_preview_fdcd3edb.png",
+    "logoSize": 56,
+    "showTitleWithLogo": true,
+    "faviconUrl": "/favicon.svg",
+    "seoTitle": "Glow Living Decor — Home Decor, Garden Living, DIY & Beauty Journal",
+    "seoDescription": "A curated lifestyle journal covering warm minimalist home decor, sunlit garden corners, creative DIY styling, and clean beauty rituals.",
+    "contactEmail": "Zsham433@gmail.com",
+    "instagramHandle": "@glowlivingdecor",
+    "pinterestUrl": "https://www.pinterest.com/glowlivingdecor/",
+    "facebookUrl": "https://www.facebook.com/glowlivingdecor",
+    "followItActionUrl": "https://api.follow.it/subscription-form/your-feed-id",
+    "authorName": "Clara Bennett",
+    "authorRole": "Home Decor & Beauty Editor",
+    "authorBio": "Sharing warm minimalist home decor ideas, sunlit patio & garden corners, creative weekend DIYs, and gentle beauty rituals.",
+    "authorAvatar": "/images/bloom_author_portrait_1797197932818.jpg",
+    "blushBg": "#FFF0F5",
+    "surfaceWhite": "#FFFFFF",
+    "charcoalInk": "#2B2B2B",
+    "sageAccent": "#8A9A8B",
+    "blushBadgeBg": "#FCE4EC",
+    "banner1": {
+      "eyebrow": "01 · Home Decor",
+      "title": "Home Decor & Living Spaces",
+      "subtitle": "Travertine styling, linen textures, sunlit corners & weekend DIY.",
+      "url": "/category/home-decor",
+      "imageUrl": "/images/bloom_home_category_1797197931695.jpg"
+    },
+    "banner2": {
+      "eyebrow": "02 · Beauty Care",
+      "title": "Skin, Body & Glow Rituals",
+      "subtitle": "Botanical serums, glass-skin guides & clean makeup edits.",
+      "url": "/category/beauty-care",
+      "imageUrl": "/images/bloom_beauty_category_1797197932374.jpg"
+    },
+    "adCodes": {
+      "header": "",
+      "inArticle": "",
+      "sidebar": "",
+      "footer": "",
+      "autoAdsHead": ""
+    }
+  },
+  "categories": [
+    {
+      "id": "cat-home-decor",
+      "name": "Home Decor",
+      "slug": "home-decor",
+      "group": "Home Living",
+      "description": "Warm minimalism, travertine accents, linen styling, and serene room makeovers."
+    },
+    {
+      "id": "cat-garden-decor",
+      "name": "Garden Decor",
+      "slug": "garden-decor",
+      "group": "Home Living",
+      "description": "Balcony garden corners, terracotta planters, and fragrant climbing blush roses."
+    },
+    {
+      "id": "cat-diy",
+      "name": "DIY",
+      "slug": "diy",
+      "group": "Home Living",
+      "description": "Pressed botanical frames, handmade soy candles, and weekend vanity projects."
+    },
+    {
+      "id": "cat-skin-care",
+      "name": "Skin Care",
+      "slug": "skin-care",
+      "group": "Beauty Care",
+      "description": "Gentle barrier-first routines, botanical serums, and glass-skin layering guides."
+    },
+    {
+      "id": "cat-body-care",
+      "name": "Body Care",
+      "slug": "body-care",
+      "group": "Beauty Care",
+      "description": "Silk body oils, dry brushing rituals, and hydrating barrier creams."
+    },
+    {
+      "id": "cat-makeup",
+      "name": "Makeup",
+      "slug": "makeup",
+      "group": "Beauty Care",
+      "description": "Soft-focus cream blush, lip tints, and effortless clean-girl complexion edits."
+    },
+    {
+      "id": "cat-girls-tips",
+      "name": "Girls Tips",
+      "slug": "girls-tips",
+      "group": "Beauty Care",
+      "description": "Parisian capsule wardrobe staples, Sunday resets, and self-care checklists."
+    }
+  ],
+  "posts": [
+    {
+      "id": "post-5",
+      "slug": "warm-minimalism-pairing-sage-ceramics-travertine-tables",
+      "title": "Warm Minimalism: Pairing Sage Ceramics with Travertine Coffee Tables",
+      "category": "Home Decor",
+      "categorySlug": "home-decor",
+      "excerpt": "Why muted eucalyptus greens and blush-washed linen pillows soften stone surfaces without cluttering an airy living room.",
+      "imageUrl": "/images/bloom_home_category_1797197931695.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-05-16",
+      "readTime": "5 min read",
+      "featuredInSlider": true,
+      "trending": true,
+      "seoTitle": "Warm Minimalism: Sage Ceramics & Travertine Styling | Glow Living Decor",
+      "seoDescription": "How to style honed travertine coffee tables with matte sage ceramics, linen coffee-table books, and soft blush textiles.",
+      "content": "<h2>Balancing Cool Stone with Tactile Warmth</h2><p>Honed travertine brings quiet architectural texture to a living room, yet bare stone can feel stark on its own. Soften sharp silhouettes by pairing matte sage stoneware, unbleached linen upholstery, and rounded ceramic bowls.</p><h2>The Rule of Three on Coffee Tables</h2><p>Keep table surfaces serene and functional by styling one low stack of two hardcover art books, one organic vessel holding seasonal stems, and a shallow travertine catchall for matches or coasters—leaving at least half the tabletop open for daily coffee mugs.</p><ul><li>Contrast smooth stone with raw bouclé or washed flax linen.</li><li>Repeat muted sage green across ceramics and framed botanical prints.</li><li>Use warm 2700K linen-shaded lamps to cast flattering evening light.</li></ul><h2>Calm Living Rooms That Stay Tidy</h2><p>Woven seagrass baskets tucked discreetly beside your sofa hold extra throws out of sight so your minimal living room stays inviting every day of the week.</p>",
+      "comments": []
+    },
+    {
+      "id": "post-3",
+      "slug": "styling-sunlit-patio-nook-terracotta-pots-blush-roses",
+      "title": "Styling a Sunlit Patio Nook with Terracotta Pots & Climbing Blush Roses",
+      "category": "Garden Decor",
+      "categorySlug": "garden-decor",
+      "excerpt": "How to pair aged clay planters, olive trees, and fragrant David Austin roses to turn a narrow balcony or courtyard into a quiet sanctuary.",
+      "imageUrl": "/images/bloom_slider_garden_1797197932800.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-05-15",
+      "readTime": "7 min read",
+      "featuredInSlider": true,
+      "trending": true,
+      "seoTitle": "Styling a Sunlit Patio Nook with Terracotta & Blush Roses | Glow Living Decor",
+      "seoDescription": "Transform a small patio or balcony with aged terracotta planters, climbing blush roses, dwarf olive trees, and soft outdoor linen.",
+      "content": "<h2>Anchoring Small Outdoor Spaces</h2><p>Even a compact apartment balcony feels expansive when you group planters at varied heights rather than lining small pots along the railing. Start with one sculptural focal point—a young potted olive tree or climbing blush rose—and build upward visual rhythm around your seating corner.</p><h2>Choosing Breathable Clay Planters &amp; Soil</h2><p>Unglazed terracotta allows roots to breathe in warm afternoon sun and naturally develops a soft chalky patina over a single season. Mix coarse perlite and aged compost into potting soil so fragrant English roses never sit in waterlogged containers.</p><ul><li>Group planters in odd numbers (three or five) for organic balance.</li><li>Tuck trailing sweet alyssum and silver thyme around rose bases.</li><li>Add washable oat-linen seat cushions and a woven tray for iced tea.</li></ul><h2>Evening Lantern &amp; Scent Layering</h2><p>Plant night-blooming jasmine or lemon verbena near your bistro chair so gentle evening breezes carry subtle fragrance while warm solar lanterns glow softly against the garden wall.</p>",
+      "comments": []
+    },
+    {
+      "id": "post-1",
+      "slug": "glass-skin-evening-routine-botanical-oils-rose-quartz",
+      "title": "The Glass-Skin Evening Routine: Botanical Oils & Rose Quartz Gua Sha",
+      "category": "Skin Care",
+      "categorySlug": "skin-care",
+      "excerpt": "Layering humectant essences beneath cold-pressed botanical oils keeps the skin barrier calm, luminous, and bouncy by morning.",
+      "imageUrl": "/images/bloom_slider_skincare_1797197932254.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-05-14",
+      "readTime": "6 min read",
+      "featuredInSlider": true,
+      "trending": true,
+      "seoTitle": "Glass-Skin Evening Routine: Botanical Oils & Rose Quartz Gua Sha | Glow Living Decor",
+      "seoDescription": "Discover how to layer humectant essences, ceramide serums, and cold-pressed rosehip oil with gentle rose quartz gua sha for calm glass skin.",
+      "content": "<h2>Why Botanical Layering Matters</h2><p>Healthy, luminous skin rarely comes from piling on harsh exfoliants night after night. A calm evening ritual focuses on replenishing hydration first and sealing it in with lightweight botanical lipids so your skin barrier recovers while you sleep.</p><p>Start with a non-stripping cream or milk cleanser, pat your face damp with a clean cotton towel, and mist a rosewater or panthenol essence before applying active serums.</p><h2>Morning vs. Evening Ritual Order</h2><p>Keep textures feather-light during daylight hours so mineral SPF settles smoothly without pilling. At night, shift toward slow absorption: water-based hyaluronic or niacinamide serum first, followed by a ceramide emulsion, and finally three warm drops of cold-pressed rosehip or squalane oil.</p><ul><li>Step 1: Gentle oil or cream cleanse to dissolve sunscreen cleanly.</li><li>Step 2: Damp hydrating essence to boost humectant absorption.</li><li>Step 3: Peptide or ceramide serum for barrier resilience.</li><li>Step 4: Three drops of botanical oil paired with light upward gua sha strokes.</li></ul><h2>Editor's Picks &amp; Vanity Styling Notes</h2><p>Use feather-light pressure along the jawline and cheekbones with a chilled rose quartz stone to ease evening tension. Storing frosted glass apothecary bottles on a small travertine tray beside fresh eucalyptus stems turns your nightly five-minute routine into a quiet ritual you actually look forward to.</p>",
+      "comments": [
+        {
+          "id": "c1",
+          "author": "Maya Lin",
+          "date": "May 15, 2026",
+          "body": "Layering the facial oil right after damp essence completely changed how my skin feels in the morning."
+        },
+        {
+          "id": "c2",
+          "author": "Hannah Sterling",
+          "date": "May 14, 2026",
+          "body": "Love the clean aesthetic and calm color palette—bookmarked this evening routine for my Sunday reset."
+        }
+      ]
+    },
+    {
+      "id": "post-7",
+      "slug": "weekend-diy-pressed-botanicals-floating-brass-frames",
+      "title": "Weekend DIY: Pressed Botanicals in Floating Brass Wall Frames",
+      "category": "DIY",
+      "categorySlug": "diy",
+      "excerpt": "Preserve spring garden blooms between museum-grade glass panes for effortless hallway art under twenty dollars.",
+      "imageUrl": "/images/bloom_slider_garden_1797197932800.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-05-12",
+      "readTime": "6 min read",
+      "featuredInSlider": false,
+      "trending": true,
+      "seoTitle": "Weekend DIY: Pressed Botanicals in Brass Frames | Glow Living Decor",
+      "seoDescription": "Step-by-step guide to pressing cosmos, eucalyptus, and blush rose petals at home and framing them in floating glass brass frames.",
+      "content": "<h2>Choosing Stems That Keep Their Color</h2><p>Flat-petaled blooms like cosmos, Queen Anne's lace, pansies, and slim eucalyptus sprigs press quickly and preserve delicate pastel tones far better than thick bulbous flowers. Snip stems mid-morning once dew has evaporated.</p><h2>How to Press Without Browning</h2><p>Lay each stem flat between two sheets of unbleached blotting paper or parchment inside a heavy linen hardcover book, then weigh it down evenly for ten to fourteen days in a dry closet.</p><ul><li>Clean both panes of your floating brass frame with lint-free microfiber.</li><li>Anchor delicate stems with one microscopic dot of acid-free craft glue.</li><li>Hang framed botanicals away from harsh direct afternoon sun to prevent fading.</li></ul><h2>Styling a Soft Hallway Gallery</h2><p>Hang two vertical 8x10 brass frames side by side above a narrow console table to bring calm garden texture indoors year-round.</p>",
+      "comments": []
+    },
+    {
+      "id": "post-2",
+      "slug": "ten-effortless-neutrals-parisian-capsule-wardrobe",
+      "title": "Ten Effortless Neutrals for a Soft Parisian Capsule Wardrobe",
+      "category": "Girls Tips",
+      "categorySlug": "girls-tips",
+      "excerpt": "From fine-gauge cream cashmere to pearl hair accessories and rosewater scents, build a timeless rotation that dresses in five minutes.",
+      "imageUrl": "/images/bloom_slider_fashion_1797197930676.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-05-10",
+      "readTime": "5 min read",
+      "featuredInSlider": false,
+      "trending": true,
+      "seoTitle": "Ten Effortless Neutrals for a Parisian Capsule Wardrobe | Glow Living Decor",
+      "seoDescription": "Build an effortless ten-piece capsule wardrobe in cream, warm oat, blush, and charcoal tailoring for year-round feminine polish.",
+      "content": "<h2>The Quiet Luxury Palette</h2><p>A refined capsule wardrobe feels effortless because every hanger shares a cohesive undertone. Anchoring your closet in warm ivory, oat cashmere, soft blush, sage linen, and charcoal tailoring ensures nearly every top pairs naturally with every trouser or midi skirt.</p><h2>Core Silhouettes Worth Investing In</h2><p>Focus on breathable natural fibers—merino wool, combed cotton poplin, and crisp washed linen—that drape gently without stiff synthetic sheen. Tailored straight-leg trousers and a relaxed double-breasted blazer instantly elevate even a plain ribbed tank.</p><ul><li>Ivory fine-knit cardigan with tonal mother-of-pearl buttons.</li><li>Crisp oversized cotton poplin shirt in soft petal or chalk white.</li><li>High-waisted pleated wool-blend trousers in warm taupe.</li><li>Structured leather crossbody bag and minimalist ballet flats.</li></ul><h2>Five-Minute Morning Styling Formula</h2><p>Pair brushed gold hoop earrings, a silk scarf knotted onto your tote handle, and a dab of satin cream blush for an understated morning uniform that moves seamlessly from coffee errands to studio meetings.</p>",
+      "comments": []
+    },
+    {
+      "id": "post-4",
+      "slug": "velvet-cloud-creams-barrier-safe-moisturizers",
+      "title": "Velvet Cloud Creams: 5 Barrier-Safe Moisturizers Worth Every Penny",
+      "category": "Body Care",
+      "categorySlug": "body-care",
+      "excerpt": "Tested side-by-side over four weeks for silkiness, ceramide support, and zero heavy residue under daytime sunscreen or linen sleeves.",
+      "imageUrl": "/images/bloom_beauty_category_1797197932374.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-05-02",
+      "readTime": "4 min read",
+      "featuredInSlider": false,
+      "trending": true,
+      "seoTitle": "5 Barrier-Safe Moisturizers & Body Creams Tested | Glow Living Decor",
+      "seoDescription": "Four-week editor comparison of barrier-safe ceramide creams and whipped body lotions that hydrate deeply without sticky residue.",
+      "content": "<h2>What Makes a Cream Truly Barrier-Safe</h2><p>Look past heavy artificial fragrance and focus on skin-identical lipids: ceramides NP, AP, and EOP paired with cholesterol, shea butter esters, and colloidal oat. Those ingredients repair micro-dryness without clogging pores or leaving shiny film.</p><h2>Applying Right After the Shower</h2><p>The secret to velvet-soft skin all day is timing. Smooth whipped body cream onto slightly damp skin within three minutes of stepping out of the shower so emollients trap surface hydration cleanly.</p><ul><li>Ceramide Whipped Cream for reactive winter elbows and knees.</li><li>Botanical Oat &amp; Squalane Milk for humid morning wear.</li><li>Rosewater Gel-Lotion for warm climates and light layering.</li></ul><h2>Long-Wear Comfort Under Linen</h2><p>Every pick in our four-week test absorbed in under ninety seconds, leaving satin-smooth texture that never transfers onto silk camisoles or crisp white sheets.</p>",
+      "comments": []
+    },
+    {
+      "id": "post-6",
+      "slug": "soft-focus-rosewater-blush-satin-lip-tints",
+      "title": "Soft-Focus Rosewater Blush & Satin Lip Tints for Everyday Radiance",
+      "category": "Makeup",
+      "categorySlug": "makeup",
+      "excerpt": "A five-minute complexion edit using dewy cream blush, brushed brows, and sheer petal-pink balm for effortless daylight polish.",
+      "imageUrl": "/images/bloom_slider_skincare_1797197932254.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-04-23",
+      "readTime": "4 min read",
+      "featuredInSlider": false,
+      "trending": false,
+      "seoTitle": "Soft-Focus Rosewater Blush & Satin Lip Tints | Glow Living Decor",
+      "seoDescription": "Master the five-minute clean-girl makeup routine with buildable rosewater cream blush, tinted brow gel, and sheer petal lip balm.",
+      "content": "<h2>Placement Makes All the Difference</h2><p>Instead of sweeping heavy powder low on the hollows of the cheeks, tap two tiny dots of cream rosewater blush slightly higher along the upper cheekbone and blend outward toward the temples with warm fingertips.</p><h2>Coordinating Lips &amp; Cheeks Effortlessly</h2><p>Dabbing the leftover cream blush from your ring finger onto the center of your lips creates natural monochromatic harmony in seconds, topped with a clear peptide gloss or sheer petal balm.</p><ul><li>Use breathable skin tint only where redness appears.</li><li>Brush brows upward with clear flexible wax instead of heavy pencils.</li><li>Curl lashes gently and apply one coat of rich brown tubing mascara.</li></ul><h2>Touch-Up Essentials for Small Handbags</h2><p>All you need in your daytime pouch is one multi-use blush stick, blotting paper, and a hydrating rose lip oil for crisp midday touch-ups.</p>",
+      "comments": []
+    },
+    {
+      "id": "post-8",
+      "slug": "silk-pillowcases-rose-hair-mist-sunday-reset-checklist",
+      "title": "Silk Pillowcases, Rose Hair Mist & The Sunday Reset Checklist",
+      "category": "Girls Tips",
+      "categorySlug": "girls-tips",
+      "excerpt": "A soothing evening ritual combining lavender linen spray, gentle scalp massage, and herbal tea before lights out.",
+      "imageUrl": "/images/bloom_slider_fashion_1797197930676.jpg",
+      "author": "Clara Bennett",
+      "publishedAt": "2026-04-12",
+      "readTime": "5 min read",
+      "featuredInSlider": false,
+      "trending": false,
+      "seoTitle": "Silk Pillowcases & The Sunday Reset Checklist | Glow Living Decor",
+      "seoDescription": "Reset your bedroom, skincare vanity, and weekly schedule in one calm Sunday evening routine with silk pillowcases and chamomile tea.",
+      "content": "<h2>Clearing Visual Clutter Before Monday</h2><p>A peaceful week starts with resetting the surfaces you wake up to. Spend fifteen minutes clearing empty glasses, folding throws, wiping your vanity tray, and laying out Monday morning's knitwear.</p><h2>Why 22-Momme Mulberry Silk Matters</h2><p>Swapping rough cotton pillowcases for cool 22-momme mulberry silk reduces morning hair frizz and gentle sleep creases while keeping hydrating night creams on your skin rather than absorbed into bedding.</p><ul><li>Freshly laundered pillowcase and eucalyptus linen mist.</li><li>Three-minute warm rosemary oil scalp massage before washing.</li><li>Chamomile tea and twenty pages of fiction instead of late phone scrolling.</li></ul><h2>Protecting Your Sleep Wind-Down</h2><p>Dim overhead lights an hour before bed and leave phones charging outside the bedroom so your space feels restorative from the moment you turn down the sheets.</p>",
+      "comments": []
+    }
+  ],
+  "pages": [
+    {
+      "id": "page-about",
+      "slug": "about",
+      "title": "About Glow Living Decor",
+      "subtitle": "Where serene home decor meets sunlit garden living and clean beauty rituals.",
+      "seoTitle": "About Us | Glow Living Decor",
+      "seoDescription": "Learn about Glow Living Decor, our home & garden styling studio, DIY tutorials, and beauty testing standards.",
+      "showInNav": true,
+      "showInFooter": true,
+      "updatedAt": "2026-05-14",
+      "content": "<h2>Our Editorial Philosophy</h2><p>Curated by editor Clara Bennett, Glow Living Decor is an independent lifestyle and interiors publication dedicated to warm minimalist home decor, sunlit balcony and garden styling, weekend DIY projects, and barrier-safe beauty rituals.</p><p>Every guide we publish comes from practical studio testing—from travertine and linen room arrangements to small-space terracotta planting and calm evening skincare—so readers receive trustworthy inspiration without clutter.</p><h2>What We Cover</h2><ul><li><strong>Home &amp; Garden Decor:</strong> Honed travertine styling, linen textures, terracotta gardening, and accessible DIY frames.</li><li><strong>Beauty Care:</strong> Dermatologist-aligned skincare layering, clean body care, and five-minute everyday makeup.</li><li><strong>Everyday Living:</strong> Effortless neutral wardrobes, self-care checklists, and mindful Sunday resets.</li></ul><h2>Editorial Integrity</h2><p>All editorial recommendations reflect genuine studio testing. Sponsored collaborations or affiliate partnerships, when present, are always clearly disclosed in accordance with our Disclaimer and FTC guidelines.</p>"
+    },
+    {
+      "id": "page-contact",
+      "slug": "contact",
+      "title": "Contact Us",
+      "subtitle": "Home decor features, brand collaborations, and reader questions.",
+      "seoTitle": "Contact Us | Glow Living Decor",
+      "seoDescription": "Get in touch with Glow Living Decor for home decor inquiries, skincare questions, press features, or brand partnerships.",
+      "showInNav": true,
+      "showInFooter": true,
+      "updatedAt": "2026-05-14",
+      "content": "<h2>We Love Hearing From You</h2><p>Whether you have a question about styling a living room corner, want to suggest a garden DIY topic, or are reaching out regarding editorial press and brand collaborations, please use the form below or email us directly at <strong>Zsham433@gmail.com</strong>.</p><h2>Response Times &amp; Press Samples</h2><p>We review reader messages and partnership notes every Tuesday and Thursday and typically respond within two business days. Please note that gifting decor or beauty samples does not guarantee editorial coverage—featured products must always meet our quality standards.</p>"
+    },
+    {
+      "id": "page-privacy",
+      "slug": "privacy-policy",
+      "title": "Privacy Policy",
+      "subtitle": "How Glow Living Decor handles cookies, analytics, advertising, and reader privacy.",
+      "seoTitle": "Privacy Policy | Glow Living Decor",
+      "seoDescription": "Read the Glow Living Decor Privacy Policy covering GDPR cookie consent, Google AdSense advertising cookies, analytics, and contact data.",
+      "showInNav": true,
+      "showInFooter": true,
+      "updatedAt": "2026-05-14",
+      "content": "<h2>1. Information We Collect</h2><p>Glow Living Decor collects minimal information voluntarily provided by visitors—such as your name and email address when submitting our Contact Form, leaving a reader comment, or subscribing to our newsletter.</p><h2>2. Cookies, GDPR &amp; Consent</h2><p>We use essential browser cookies or local preferences solely to remember your GDPR cookie consent choice and site preferences. You may accept or decline non-essential advertising cookies at any time via the Cookie Consent banner or your browser settings.</p><h2>3. Google AdSense &amp; Third-Party Advertising Partners</h2><p>Third-party vendors, including Google, use cookies to serve ads based on a user's prior visits to this website or other websites. Google's use of advertising cookies enables it and its partners to serve ads to users based on their visit to Glow Living Decor and/or other sites on the Internet. Users may opt out of personalized advertising by visiting <a href='https://adssettings.google.com' target='_blank' rel='noopener noreferrer'>Google Ads Settings</a> or <a href='https://www.aboutads.info' target='_blank' rel='noopener noreferrer'>www.aboutads.info</a>.</p><h2>4. Data Retention &amp; Contact</h2><p>We never sell, rent, or trade your personal email address to third parties. To request deletion of a comment or contact inquiry, please email <strong>Zsham433@gmail.com</strong>.</p>"
+    },
+    {
+      "id": "page-disclaimer",
+      "slug": "disclaimer",
+      "title": "Disclaimer",
+      "subtitle": "Informational scope, home DIY & skincare notes, and advertising disclosures.",
+      "seoTitle": "Disclaimer | Glow Living Decor",
+      "seoDescription": "Editorial disclaimer for Glow Living Decor home decor, gardening, DIY, and beauty guides.",
+      "showInNav": false,
+      "showInFooter": true,
+      "updatedAt": "2026-05-14",
+      "content": "<h2>1. General, DIY &amp; Skincare Disclaimer</h2><p>All content published on Glow Living Decor—including home decor guides, DIY tutorials, gardening tips, skincare routines, and cosmetic reviews—is provided strictly for general informational and lifestyle inspiration purposes. Skincare and wellness articles do not constitute medical or dermatological advice. Always patch-test new cosmetic products and consult a qualified dermatologist for persistent skin conditions.</p><h2>2. External Links &amp; Advertising Disclosure</h2><p>Glow Living Decor may display contextual advertisements from networks such as Google AdSense and contain links to external websites for reader convenience. We do not control or guarantee the accuracy, availability, or privacy practices of external sites.</p><h2>3. Copyright &amp; Original Content</h2><p>All original photography, editorial copy, and styling guides on Glow Living Decor belong to their respective authors. Republishing full articles without prior written permission is prohibited.</p>"
+    }
+  ],
+  "contactMessages": [],
+  "newsletterSubscribers": []
+}

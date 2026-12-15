@@ -1,0 +1,326 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdminEmail() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sfq433@gmail.com' ||
+        request.auth.token.email == 'zsham433@gmail.com' ||
+        request.auth.token.email == 'Zsham433@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrapAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isReqString(data, key, minLen, maxLen) {
+      return (key in data) && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && isReqString(data, 'email', 3, 120)
+        && data.createdAt == request.time;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['siteTitle', 'contactEmail'])
+        && data.keys().hasOnly([
+          'siteTitle', 'tagline', 'logoUrl', 'logoSize', 'showTitleWithLogo',
+          'faviconUrl', 'seoTitle', 'seoDescription', 'contactEmail',
+          'instagramHandle', 'pinterestUrl', 'facebookUrl', 'followItActionUrl',
+          'authorName', 'authorRole', 'authorBio', 'authorAvatar',
+          'blushBg', 'surfaceWhite', 'charcoalInk', 'sageAccent', 'blushBadgeBg',
+          'footerCopyright', 'navLinks', 'footerLinks', 'layout',
+          'banner1', 'banner2', 'adCodes', 'adsTxt', 'updatedAt'
+        ])
+        && isReqString(data, 'siteTitle', 1, 120)
+        && isReqString(data, 'contactEmail', 3, 120)
+        && isOptString(data, 'tagline', 300)
+        && isOptString(data, 'logoUrl', 1000)
+        && (!('logoSize' in data) || (data.logoSize is number && data.logoSize >= 24 && data.logoSize <= 140))
+        && (!('showTitleWithLogo' in data) || data.showTitleWithLogo is bool)
+        && isOptString(data, 'faviconUrl', 1000)
+        && isOptString(data, 'seoTitle', 200)
+        && isOptString(data, 'seoDescription', 500)
+        && isOptString(data, 'instagramHandle', 100)
+        && isOptString(data, 'pinterestUrl', 500)
+        && isOptString(data, 'facebookUrl', 500)
+        && isOptString(data, 'followItActionUrl', 500)
+        && isOptString(data, 'authorName', 100)
+        && isOptString(data, 'authorRole', 120)
+        && isOptString(data, 'authorBio', 600)
+        && isOptString(data, 'authorAvatar', 1000)
+        && isOptString(data, 'blushBg', 32)
+        && isOptString(data, 'surfaceWhite', 32)
+        && isOptString(data, 'charcoalInk', 32)
+        && isOptString(data, 'sageAccent', 32)
+        && isOptString(data, 'blushBadgeBg', 32)
+        && isOptString(data, 'footerCopyright', 200)
+        && (!('navLinks' in data) || (data.navLinks is list && data.navLinks.size() <= 30))
+        && (!('footerLinks' in data) || (data.footerLinks is list && data.footerLinks.size() <= 30))
+        && (!('layout' in data) || data.layout is map)
+        && (!('banner1' in data) || data.banner1 is map)
+        && (!('banner2' in data) || data.banner2 is map)
+        && (!('adCodes' in data) || data.adCodes is map)
+        && isOptString(data, 'adsTxt', 50000)
+        && isOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidCategory(data, categoryId) {
+      return data.keys().hasAll(['id', 'name', 'slug', 'group'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'group', 'description'])
+        && data.id == categoryId
+        && isValidId(data.id)
+        && isReqString(data, 'name', 1, 80)
+        && isReqString(data, 'slug', 1, 100)
+        && data.slug.matches('^[a-z0-9-]+$')
+        && isReqString(data, 'group', 1, 80)
+        && isOptString(data, 'description', 400);
+    }
+
+    function isValidPost(data, postId) {
+      return data.keys().hasAll(['id', 'slug', 'title', 'category', 'categorySlug', 'status', 'content'])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'category', 'categorySlug', 'tags', 'status',
+          'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
+          'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'comments'
+        ])
+        && data.id == postId
+        && isValidId(data.id)
+        && isReqString(data, 'slug', 1, 180)
+        && data.slug.matches('^[a-z0-9-]+$')
+        && isReqString(data, 'title', 1, 240)
+        && isReqString(data, 'category', 1, 80)
+        && isReqString(data, 'categorySlug', 1, 100)
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && data.status in ['published', 'draft']
+        && isOptString(data, 'excerpt', 1000)
+        && isReqString(data, 'content', 1, 200000)
+        && isOptString(data, 'imageUrl', 2000)
+        && isOptString(data, 'author', 100)
+        && isOptString(data, 'publishedAt', 40)
+        && isOptString(data, 'updatedAt', 40)
+        && isOptString(data, 'readTime', 40)
+        && (!('featuredInSlider' in data) || data.featuredInSlider is bool)
+        && (!('trending' in data) || data.trending is bool)
+        && isOptString(data, 'seoTitle', 240)
+        && isOptString(data, 'seoDescription', 500)
+        && (!('comments' in data) || (data.comments is list && data.comments.size() <= 50));
+    }
+
+    function isValidComment(data, postId, commentId) {
+      return data.keys().hasAll(['id', 'postId', 'author', 'date', 'body', 'createdAt'])
+        && data.keys().hasOnly(['id', 'postId', 'author', 'date', 'body', 'createdAt'])
+        && data.id == commentId
+        && isValidId(data.id)
+        && data.postId == postId
+        && isReqString(data, 'author', 1, 60)
+        && isReqString(data, 'date', 1, 40)
+        && isReqString(data, 'body', 1, 1000)
+        && data.createdAt == request.time;
+    }
+
+    function parentPostPublished(postId) {
+      return exists(/databases/$(database)/documents/posts/$(postId))
+        && get(/databases/$(database)/documents/posts/$(postId)).data.status == 'published';
+    }
+
+    function isValidPage(data, pageId) {
+      return data.keys().hasAll(['id', 'slug', 'title', 'content'])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'subtitle', 'content',
+          'seoTitle', 'seoDescription', 'showInNav', 'showInFooter', 'updatedAt'
+        ])
+        && data.id == pageId
+        && isValidId(data.id)
+        && isReqString(data, 'slug', 1, 120)
+        && data.slug.matches('^[a-z0-9-]+$')
+        && isReqString(data, 'title', 1, 160)
+        && isOptString(data, 'subtitle', 400)
+        && isReqString(data, 'content', 1, 200000)
+        && isOptString(data, 'seoTitle', 240)
+        && isOptString(data, 'seoDescription', 500)
+        && (!('showInNav' in data) || data.showInNav is bool)
+        && (!('showInFooter' in data) || data.showInFooter is bool)
+        && isOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidBannerAd(data, adId) {
+      return data.keys().hasAll(['id', 'name', 'placement', 'code', 'enabled'])
+        && data.keys().hasOnly(['id', 'name', 'placement', 'code', 'enabled', 'updatedAt'])
+        && data.id == adId
+        && isValidId(data.id)
+        && isReqString(data, 'name', 1, 120)
+        && data.placement in ['header', 'homepage', 'between-posts', 'in-article', 'sidebar', 'footer']
+        && isReqString(data, 'code', 1, 20000)
+        && data.enabled is bool
+        && isOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidContactMessage(data, messageId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'subject', 'message', 'createdAt'])
+        && data.id == messageId
+        && isValidId(data.id)
+        && isReqString(data, 'name', 1, 80)
+        && isReqString(data, 'email', 3, 120)
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isReqString(data, 'subject', 1, 140)
+        && isReqString(data, 'message', 1, 2000)
+        && data.createdAt == request.time;
+    }
+
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['email', 'subscribedAt'])
+        && data.keys().hasOnly(['email', 'subscribedAt'])
+        && isReqString(data, 'email', 3, 120)
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.subscribedAt == request.time;
+    }
+
+    // --- COLLECTION RULES ---
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming());
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().uid == existing().uid;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'site';
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(settingId) && settingId == 'site' && isValidSettings(incoming());
+      allow update: if isAdmin() && isValidId(settingId) && settingId == 'site'
+        && isValidSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'siteTitle', 'tagline', 'logoUrl', 'logoSize', 'showTitleWithLogo',
+          'faviconUrl', 'seoTitle', 'seoDescription', 'contactEmail',
+          'instagramHandle', 'pinterestUrl', 'facebookUrl', 'followItActionUrl',
+          'authorName', 'authorRole', 'authorBio', 'authorAvatar',
+          'blushBg', 'surfaceWhite', 'charcoalInk', 'sageAccent', 'blushBadgeBg',
+          'footerCopyright', 'navLinks', 'footerLinks', 'layout',
+          'banner1', 'banner2', 'adCodes', 'adsTxt', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.slug is string;
+      allow create: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming(), categoryId);
+      allow update: if isAdmin() && isValidId(categoryId)
+        && isValidCategory(incoming(), categoryId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['id', 'name', 'slug', 'group', 'description']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin() && isValidId(postId) && isValidPost(incoming(), postId);
+      allow update: if isAdmin() && isValidId(postId)
+        && isValidPost(incoming(), postId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'id', 'slug', 'title', 'category', 'categorySlug', 'tags', 'status',
+          'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
+          'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'comments'
+        ]);
+      allow delete: if isAdmin() && isValidId(postId);
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId) && (parentPostPublished(postId) || isAdmin());
+        allow list: if isValidId(postId) && (parentPostPublished(postId) || isAdmin());
+        allow create: if isValidId(postId) && isValidId(commentId)
+          && isValidComment(incoming(), postId, commentId)
+          && parentPostPublished(postId);
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(postId) && isValidId(commentId);
+      }
+    }
+
+    match /pages/{pageId} {
+      allow get: if isValidId(pageId);
+      allow list: if resource.data.slug is string;
+      allow create: if isAdmin() && isValidId(pageId) && isValidPage(incoming(), pageId);
+      allow update: if isAdmin() && isValidId(pageId)
+        && isValidPage(incoming(), pageId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'id', 'slug', 'title', 'subtitle', 'content',
+          'seoTitle', 'seoDescription', 'showInNav', 'showInFooter', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(pageId)
+        && !(existing().slug in ['about', 'contact', 'privacy-policy', 'disclaimer']);
+    }
+
+    match /bannerAds/{adId} {
+      allow get: if isValidId(adId) && (existing().enabled == true || isAdmin());
+      allow list: if resource.data.enabled == true || isAdmin();
+      allow create: if isAdmin() && isValidId(adId) && isValidBannerAd(incoming(), adId);
+      allow update: if isAdmin() && isValidId(adId)
+        && isValidBannerAd(incoming(), adId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'id', 'name', 'placement', 'code', 'enabled', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(adId);
+    }
+
+    match /contactMessages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) && isValidContactMessage(incoming(), messageId);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    match /newsletterSubscribers/{subscriberId} {
+      allow get: if isAdmin() && isValidId(subscriberId);
+      allow list: if isAdmin();
+      allow create: if isValidId(subscriberId) && isValidSubscriber(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(subscriberId);
+    }
+  }
+}

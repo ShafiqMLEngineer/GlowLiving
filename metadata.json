@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Bloom \u0026 Blush — Blogger Theme Studio",
+  "description": "Interactive Blogger XML theme studio, live editorial previewer, and one-click Theme Restore exporter for Bloom \u0026 Blush.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
