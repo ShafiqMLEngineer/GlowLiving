@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   buildSessionCookieHeader,
+  getExpectedAdminEmail,
+  isAdminPasswordConfigured,
   isAuthenticatedRequest,
+  isEnvPasswordLocked,
   verifyOrigin,
 } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
-  return NextResponse.json({ authenticated: isAuthenticatedRequest(req) });
+  const authenticated = isAuthenticatedRequest(req);
+  return NextResponse.json({
+    authenticated,
+    passwordConfigured: isAdminPasswordConfigured(),
+    envPasswordLocked: isEnvPasswordLocked(),
+    ...(authenticated ? { email: getExpectedAdminEmail() } : {}),
+  });
 }
 
 export async function POST(req: NextRequest) {

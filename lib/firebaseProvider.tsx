@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   User,
@@ -21,6 +22,7 @@ interface FirebaseContextValue {
   isAdminUser: boolean;
   adminCheckLoading: boolean;
   signInWithGoogle: () => Promise<User>;
+  signInWithEmailPassword: (email: string, password: string) => Promise<User>;
   signOutUser: () => Promise<void>;
 }
 
@@ -30,6 +32,9 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   isAdminUser: false,
   adminCheckLoading: false,
   signInWithGoogle: async () => {
+    throw new Error('FirebaseProvider not mounted');
+  },
+  signInWithEmailPassword: async () => {
     throw new Error('FirebaseProvider not mounted');
   },
   signOutUser: async () => {},
@@ -114,6 +119,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return result.user;
   };
 
+  const signInWithEmailPassword = async (email: string, password: string) => {
+    const result = await signInWithEmailAndPassword(auth, email, password);
+    return result.user;
+  };
+
   const signOutUser = async () => {
     await signOut(auth);
   };
@@ -127,6 +137,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           isAdminUser,
           adminCheckLoading,
           signInWithGoogle,
+          signInWithEmailPassword,
           signOutUser,
         }}
       >

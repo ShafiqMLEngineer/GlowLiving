@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  getExpectedAdminUsername,
+  getExpectedAdminEmail,
   hashPasswordWithSalt,
   isAuthenticatedRequest,
   isEnvPasswordLocked,
+  validatePasswordStrength,
   verifyAdminCredentials,
   verifyOrigin,
+  writeServerAdminAuthRecord,
 } from '@/lib/auth';
-import { readDb, writeDb } from '@/lib/db';
 
 export async function POST(req: NextRequest) {
   if (!isAuthenticatedRequest(req)) {
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
 
   if (isEnvPasswordLocked()) {
     return NextResponse.json(
-      { error: 'Password is managed by ADMIN_PASSWORD environment variable.' },
+      { error: 'Password is managed by the ADMIN_PASSWORD environment variable.' },
       { status: 400 }
     );
   }
@@ -32,28 +33,26 @@ export async function POST(req: NextRequest) {
     const currentPassword = body.currentPassword || '';
     const newPassword = body.newPassword || '';
 
-    if (newPassword.length < 8) {
-      return NextResponse.json(
-        { error: 'New password must be at least 8 characters long.' },
-        { status: 400 }
-      );
+    const strengthError = validatePasswordStrength(newPassword);
+    if (strengthError) {
+      return NextResponse.json({ error: strengthError }, { status: 400 });
     }
 
-    const db = await readDb();
-    const adminEmail = getExpectedAdminUsername();
-    if (!verifyAdminCredentials(adminEmail, currentPassword, db.adminAuth)) {
+    const adminEmail = getExpectedAdminEmail();
+    if (!verifyAdminCredentials(adminEmail, currentPassword)) {
       return NextResponse.json({ error: 'Current password is incorrect.' }, { status: 401 });
     }
 
     const { passwordHash, passwordSalt } = hashPasswordWithSalt(newPassword);
-    db.adminAuth = {
+    const updatedAt = new Date().toISOString();
+    writeServerAdminAuthRecord({
+      email: adminEmail,
       passwordHash,
       passwordSalt,
-      updatedAt: new Date().toISOString(),
-    };
-    await writeDb(db);
+      updatedAt,
+    });
 
-    return NextResponse.json({ ok: true, updatedAt: db.adminAuth.updatedAt });
+    return NextResponse.json({ ok: true, updatedAt });
   } catch {
     return NextResponse.json({ error: 'Failed to update admin password.' }, { status: 500 });
   }

@@ -247,11 +247,7 @@ export default function HomeFeedClient({
               className="rounded-xl p-8 text-center shadow-[0_8px_22px_rgba(43,43,43,0.05)]"
             >
               <p className="text-sm text-[#6B6266]">
-                No stories published yet. Visit{' '}
-                <Link href="/decoradmin" className="underline">
-                  Admin
-                </Link>{' '}
-                to publish your first article.
+                No stories published yet. New articles are coming soon.
               </p>
             </div>
           ) : (

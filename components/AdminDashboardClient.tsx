@@ -102,19 +102,35 @@ interface AdminDashboardClientProps {
   seedData: BlogDatabase;
   initialAdsTxt: string;
   localMediaFiles: string[];
+  adminMeta: {
+    email: string;
+    envPasswordLocked: boolean;
+    passwordUpdatedAt?: string;
+  };
+  authToken: string | null;
+  onServerLogout: () => Promise<void>;
 }
 
 export default function AdminDashboardClient({
   seedData,
   initialAdsTxt,
   localMediaFiles,
+  adminMeta,
+  authToken,
+  onServerLogout,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const { user, authReady, isAdminUser, adminCheckLoading, signInWithGoogle, signOutUser } =
     useFirebase();
 
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loginLoading, setLoginLoading] = useState(false);
+  const [firebaseSyncError, setFirebaseSyncError] = useState<string | null>(null);
+  const [firebaseConnecting, setFirebaseConnecting] = useState(false);
+
+  // Account password update state
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -196,31 +212,87 @@ export default function AdminDashboardClient({
   }, [initialAdsTxt, localMediaFiles, seedData, showNotice]);
 
   useEffect(() => {
-    if (authReady && isAdminUser) {
+    if (!authReady) return;
+    if (isAdminUser) {
       loadAdminData();
+    } else {
+      setDb((prev) => prev || seedData);
+      setSettingsDraft((prev) => prev || seedData.settings);
+      setAdsTxt((prev) => prev || initialAdsTxt);
     }
-  }, [authReady, isAdminUser, loadAdminData]);
+  }, [authReady, isAdminUser, initialAdsTxt, loadAdminData, seedData]);
 
-  const handleGoogleSignIn = async () => {
-    if (loginLoading) return;
-    setLoginError(null);
-    setLoginLoading(true);
+  const handleConnectFirebaseGoogle = async () => {
+    if (firebaseConnecting) return;
+    setFirebaseSyncError(null);
+    setFirebaseConnecting(true);
     try {
       await signInWithGoogle();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Google sign-in failed.';
       if (!message.includes('popup-closed-by-user')) {
-        setLoginError(message);
+        setFirebaseSyncError(message);
+        showNotice(message, 'error');
       }
     } finally {
-      setLoginLoading(false);
+      setFirebaseConnecting(false);
     }
   };
 
   const handleLogout = async () => {
-    await signOutUser();
     setDb(null);
     setSettingsDraft(null);
+    await onServerLogout();
+  };
+
+  const handleChangeAdminPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingPassword) return;
+    if (!currentPasswordInput || !newPasswordInput) {
+      showNotice('Please enter your current and new passwords.', 'error');
+      return;
+    }
+    if (newPasswordInput.length < 10) {
+      showNotice('New password must be at least 10 characters long.', 'error');
+      return;
+    }
+    if (newPasswordInput !== confirmNewPasswordInput) {
+      showNotice('New passwords do not match.', 'error');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const headers: HeadersInit = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
+      const res = await fetch('/api/admin/account', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          currentPassword: currentPasswordInput,
+          newPassword: newPasswordInput,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        showNotice(payload.error || 'Could not update password.', 'error');
+        return;
+      }
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmNewPasswordInput('');
+      showNotice('Admin login password updated.');
+    } catch {
+      showNotice('Network error while updating password.', 'error');
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const handleMigrateToFirestore = async () => {
@@ -846,67 +918,7 @@ export default function AdminDashboardClient({
     return mediaFiles.filter((m) => m.toLowerCase().includes(q));
   }, [mediaFiles, mediaSearch]);
 
-  if (!authReady || adminCheckLoading) {
-    return (
-      <main className="max-w-md mx-auto px-5 py-16">
-        <div className="bg-white rounded-xl p-8 shadow-[0_14px_40px_rgba(43,43,43,0.08)] text-center text-sm text-[#6B6266]">
-          Verifying editorial session...
-        </div>
-      </main>
-    );
-  }
 
-  if (!user) {
-    return (
-      <main className="max-w-md mx-auto px-5 py-16">
-        <div className="bg-white rounded-xl p-8 shadow-[0_14px_40px_rgba(43,43,43,0.08)]">
-          <div className="flex items-center gap-2 text-xs text-[#5E6E5F] font-semibold mb-2">
-            <ShieldCheck className="w-4 h-4" />
-            <span>Glow Living Decor CMS · Firebase</span>
-          </div>
-          <h1 className="font-display text-2xl font-bold mb-2">Admin Sign In</h1>
-          <p className="text-xs text-[#6B6266] mb-6 leading-relaxed">
-            Sign in with your authorized editorial Google account to manage posts, categories, media
-            uploads, newsletter subscribers, and site settings in Firestore.
-          </p>
-          {loginError && <p className="text-xs text-rose-700 mb-4">{loginError}</p>}
-          <button
-            type="button"
-            onClick={handleGoogleSignIn}
-            disabled={loginLoading}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {loginLoading ? 'Connecting to Google...' : 'Continue with Google'}
-          </button>
-        </div>
-      </main>
-    );
-  }
-
-  if (!isAdminUser) {
-    return (
-      <main className="max-w-md mx-auto px-5 py-16">
-        <div className="bg-white rounded-xl p-8 shadow-[0_14px_40px_rgba(43,43,43,0.08)] space-y-4">
-          <div className="flex items-center gap-2 text-xs text-rose-700 font-semibold">
-            <AlertCircle className="w-4 h-4" />
-            <span>Unauthorized Account</span>
-          </div>
-          <h1 className="font-display text-2xl font-bold">Admin Access Required</h1>
-          <p className="text-xs text-[#6B6266] leading-relaxed">
-            Signed in as <strong>{user.email}</strong>, which does not have editorial admin
-            permissions in Firestore. Please switch to an authorized admin Google account.
-          </p>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full py-2.5 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-rose-700 transition-colors cursor-pointer"
-          >
-            Sign Out &amp; Switch Account
-          </button>
-        </div>
-      </main>
-    );
-  }
 
   const navItems: {
     id: AdminTab;
@@ -1085,6 +1097,45 @@ export default function AdminDashboardClient({
             </div>
           </div>
 
+          {/* Firebase Cloud Sync Banner when Email+Password is unlocked without verified Firebase Auth */}
+          {authReady && !adminCheckLoading && !isAdminUser && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1 max-w-2xl">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Connect Verified Firebase Session for Cloud Writes</span>
+                </div>
+                <p className="text-xs text-amber-800 leading-relaxed">
+                  {user
+                    ? `Firebase is currently signed in as ${user.email}, which lacks Firestore admin permissions. Switch to ${adminMeta.email} to read private inbox/subscribers and save changes to Firestore.`
+                    : `Your Email & Password session is verified. Connect your verified ${adminMeta.email} Google account (or enable Email/Password sign-in in Firebase Console) to sync writes to Firestore & Storage.`}
+                </p>
+                {firebaseSyncError && (
+                  <p className="text-xs text-rose-700 font-medium">{firebaseSyncError}</p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => signOutUser()}
+                    className="px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-xs font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    Disconnect Google
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleConnectFirebaseGoogle}
+                  disabled={firebaseConnecting}
+                  className="px-4 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {firebaseConnecting ? 'Connecting...' : 'Connect Google for Cloud Sync'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {loadingDb || !db || !settingsDraft ? (
             <div className="bg-white rounded-xl p-10 border border-[#2B2B2B]/10 text-center text-sm text-[#6B6266]">
               Loading dashboard data...
@@ -1145,19 +1196,27 @@ export default function AdminDashboardClient({
                           <span>Firebase Firestore &amp; Storage Sync</span>
                         </h2>
                         <p className="text-xs text-[#6B6266] mt-1">
-                          {firestoreSeeded
-                            ? 'Live editorial content is connected to Firestore. You can re-sync JSON seed data or upload /images/ assets to Firebase Storage anytime.'
-                            : 'Firestore collections are not initialized yet (showing local db.json fallback). Run initial migration once to populate Firestore.'}
+                          {!isAdminUser
+                            ? 'Connect your verified Firebase admin session above to sync live Firestore data, subscribers, inbox messages, and Storage media.'
+                            : firestoreSeeded
+                              ? 'Live editorial content is connected to Firestore. You can re-sync JSON seed data or upload /images/ assets to Firebase Storage anytime.'
+                              : 'Firestore collections are not initialized yet (showing local db.json fallback). Run initial migration once to populate Firestore.'}
                         </p>
                       </div>
                       <span
                         className={`text-[11px] font-semibold px-2.5 py-1 rounded-md ${
-                          firestoreSeeded
-                            ? 'bg-emerald-50 text-emerald-800'
-                            : 'bg-amber-50 text-amber-800'
+                          !isAdminUser
+                            ? 'bg-amber-50 text-amber-800'
+                            : firestoreSeeded
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : 'bg-amber-50 text-amber-800'
                         }`}
                       >
-                        {firestoreSeeded ? 'Firestore Connected' : 'Migration Needed'}
+                        {!isAdminUser
+                          ? 'Firebase Auth Needed'
+                          : firestoreSeeded
+                            ? 'Firestore Connected'
+                            : 'Migration Needed'}
                       </span>
                     </div>
 
@@ -2946,13 +3005,103 @@ export default function AdminDashboardClient({
                     </button>
                   </form>
 
-                  {/* Admin Account & Firebase Auth */}
-                  <div className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-3">
-                    <h3 className="font-display text-lg font-semibold">Admin Account &amp; Firebase Auth</h3>
-                    <p className="text-xs text-[#6B6266]">
-                      Signed in with Google as <strong>{user.email || 'Admin'}</strong>. Database
-                      access is enforced by Firestore Security Rules and Firebase Storage rules.
-                    </p>
+                  {/* Admin Account Security & Password */}
+                  <div className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-display text-lg font-semibold">
+                          Admin Security &amp; Password
+                        </h3>
+                        <p className="text-xs text-[#6B6266] mt-1">
+                          Dashboard locked to administrator email{' '}
+                          <strong>{adminMeta.email}</strong>.
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-md ${
+                          isAdminUser
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {isAdminUser
+                          ? `Firebase Sync: ${user?.email || adminMeta.email}`
+                          : 'Firebase Sync: Not Connected'}
+                      </span>
+                    </div>
+
+                    {adminMeta.envPasswordLocked ? (
+                      <p className="text-xs text-[#6B6266]">
+                        Admin password is managed by the{' '}
+                        <code className="px-1.5 py-0.5 rounded bg-[#FFF0F5]">ADMIN_PASSWORD</code>{' '}
+                        environment secret.
+                      </p>
+                    ) : (
+                      <form
+                        onSubmit={handleChangeAdminPassword}
+                        className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-[#2B2B2B]/10"
+                      >
+                        <div>
+                          <label
+                            htmlFor="settings-current-password"
+                            className="block text-xs font-medium mb-1"
+                          >
+                            Current Password
+                          </label>
+                          <input
+                            id="settings-current-password"
+                            type="password"
+                            value={currentPasswordInput}
+                            onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                            autoComplete="current-password"
+                            className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="settings-new-password"
+                            className="block text-xs font-medium mb-1"
+                          >
+                            New Password (10+ chars)
+                          </label>
+                          <input
+                            id="settings-new-password"
+                            type="password"
+                            minLength={10}
+                            value={newPasswordInput}
+                            onChange={(e) => setNewPasswordInput(e.target.value)}
+                            autoComplete="new-password"
+                            className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="settings-confirm-password"
+                            className="block text-xs font-medium mb-1"
+                          >
+                            Confirm New Password
+                          </label>
+                          <input
+                            id="settings-confirm-password"
+                            type="password"
+                            minLength={10}
+                            value={confirmNewPasswordInput}
+                            onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
+                            autoComplete="new-password"
+                            className="w-full px-3 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs"
+                          />
+                        </div>
+                        <div className="md:col-span-3">
+                          <button
+                            type="submit"
+                            disabled={savingPassword}
+                            className="px-5 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] cursor-pointer disabled:opacity-50"
+                          >
+                            {savingPassword ? 'Updating Password...' : 'Update Admin Password'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
                 </div>
               )}

@@ -1,6 +1,7 @@
 {
-  "/page": "app/page.js",
   "/decoradmin/page": "app/decoradmin/page.js",
-  "/api/newsletter/route": "app/api/newsletter/route.js",
-  "/contact/page": "app/contact/page.js"
+  "/api/auth/session/route": "app/api/auth/session/route.js",
+  "/api/auth/setup/route": "app/api/auth/setup/route.js",
+  "/api/auth/login/route": "app/api/auth/login/route.js",
+  "/api/admin/bootstrap/route": "app/api/admin/bootstrap/route.js"
 }
