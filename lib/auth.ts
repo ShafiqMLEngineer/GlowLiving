@@ -7,7 +7,7 @@ import { AdminAuthRecord } from '@/types/blog';
 
 const COOKIE_NAME = 'bb_admin_session';
 const DEFAULT_ADMIN_EMAIL = 'zsham433@gmail.com';
-const DEFAULT_AUTH_FILE_PATH = path.resolve(process.cwd(), 'data', '.admin-auth.json');
+const DEFAULT_ENV_LOCAL_PATH = path.resolve(process.cwd(), '.env.local');
 const MIN_ADMIN_PASSWORD_LENGTH = 10;
 const MAX_ADMIN_PASSWORD_LENGTH = 128;
 
@@ -23,9 +23,45 @@ const globalForAuth = globalThis as unknown as {
   bbAuthFailures?: Map<string, { count: number; resetAt: number }>;
 };
 
-function getSessionSecret(): string {
-  if (process.env.ADMIN_SESSION_SECRET && process.env.ADMIN_SESSION_SECRET.trim().length >= 16) {
-    return process.env.ADMIN_SESSION_SECRET.trim();
+function parseDotEnvFile(filePath: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    if (!fs.existsSync(filePath)) return out;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      let val = line.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      out[key] = val;
+    }
+  } catch {
+    // Ignore unreadable local env file
+  }
+  return out;
+}
+
+function getEnvValue(key: string, envFilePath: string = DEFAULT_ENV_LOCAL_PATH): string {
+  const fromProcess = process.env[key];
+  if (typeof fromProcess === 'string' && fromProcess.length > 0) {
+    return fromProcess;
+  }
+  const fromLocal = parseDotEnvFile(envFilePath)[key];
+  return typeof fromLocal === 'string' ? fromLocal : '';
+}
+
+function getSessionSecret(envFilePath: string = DEFAULT_ENV_LOCAL_PATH): string {
+  const configured = getEnvValue('ADMIN_SESSION_SECRET', envFilePath).trim();
+  if (configured.length >= 16) {
+    return configured;
   }
   if (!globalForAuth.bbSessionSecret) {
     globalForAuth.bbSessionSecret = crypto.randomBytes(32).toString('hex');
@@ -37,15 +73,16 @@ function safeEqualStrings(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) {
-    // Perform constant-time dummy compare to avoid length timing oracle
     crypto.timingSafeEqual(bufA, bufA);
     return false;
   }
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function getExpectedAdminEmail(): string {
-  const configured = (process.env.ADMIN_EMAIL || process.env.ADMIN_USERNAME || '').trim();
+export function getExpectedAdminEmail(envFilePath: string = DEFAULT_ENV_LOCAL_PATH): string {
+  const configured = (
+    getEnvValue('ADMIN_EMAIL', envFilePath) || getEnvValue('ADMIN_USERNAME', envFilePath)
+  ).trim();
   return (configured || DEFAULT_ADMIN_EMAIL).toLowerCase();
 }
 
@@ -80,57 +117,74 @@ export function hashPasswordWithSalt(
 }
 
 export function readServerAdminAuthRecord(
-  authFilePath: string = DEFAULT_AUTH_FILE_PATH
+  envFilePath: string = DEFAULT_ENV_LOCAL_PATH
 ): ServerAdminAuthRecord | null {
-  try {
-    if (!fs.existsSync(authFilePath)) return null;
-    const raw = fs.readFileSync(authFilePath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<ServerAdminAuthRecord>;
-    if (
-      typeof parsed.email === 'string' &&
-      typeof parsed.passwordHash === 'string' &&
-      typeof parsed.passwordSalt === 'string' &&
-      parsed.passwordHash.length === 128 &&
-      parsed.passwordSalt.length >= 16
-    ) {
-      return {
-        email: parsed.email.trim().toLowerCase(),
-        passwordHash: parsed.passwordHash,
-        passwordSalt: parsed.passwordSalt,
-        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-      };
-    }
-    return null;
-  } catch {
+  const localEnv = parseDotEnvFile(envFilePath);
+  const passwordHash = (localEnv.ADMIN_PASSWORD_HASH || process.env.ADMIN_PASSWORD_HASH || '').trim();
+  const passwordSalt = (localEnv.ADMIN_PASSWORD_SALT || process.env.ADMIN_PASSWORD_SALT || '').trim();
+  if (passwordHash.length !== 128 || passwordSalt.length < 16) {
     return null;
   }
+  return {
+    email: getExpectedAdminEmail(envFilePath),
+    passwordHash,
+    passwordSalt,
+    updatedAt: localEnv.ADMIN_PASSWORD_UPDATED_AT || new Date().toISOString(),
+  };
 }
 
 export function writeServerAdminAuthRecord(
   record: ServerAdminAuthRecord,
-  authFilePath: string = DEFAULT_AUTH_FILE_PATH
+  envFilePath: string = DEFAULT_ENV_LOCAL_PATH
 ): void {
-  const dir = path.dirname(authFilePath);
+  const existing = parseDotEnvFile(envFilePath);
+  const sessionSecret =
+    existing.ADMIN_SESSION_SECRET ||
+    (process.env.ADMIN_SESSION_SECRET && process.env.ADMIN_SESSION_SECRET.trim().length >= 16
+      ? process.env.ADMIN_SESSION_SECRET.trim()
+      : getSessionSecret(envFilePath));
+
+  const merged: Record<string, string> = {
+    ...existing,
+    ADMIN_EMAIL: record.email.trim().toLowerCase(),
+    ADMIN_PASSWORD_SALT: record.passwordSalt,
+    ADMIN_PASSWORD_HASH: record.passwordHash,
+    ADMIN_PASSWORD_UPDATED_AT: record.updatedAt,
+    ADMIN_SESSION_SECRET: sessionSecret,
+  };
+
+  // Ensure plaintext ADMIN_PASSWORD is never persisted to disk
+  delete merged.ADMIN_PASSWORD;
+
+  const lines = Object.entries(merged).map(([k, v]) => `${k}=${v}`);
+  const dir = path.dirname(envFilePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  const tmpPath = `${authFilePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpPath, authFilePath);
+  const tmpPath = `${envFilePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpPath, envFilePath);
+
+  if (envFilePath === DEFAULT_ENV_LOCAL_PATH) {
+    process.env.ADMIN_EMAIL = merged.ADMIN_EMAIL;
+    process.env.ADMIN_PASSWORD_SALT = merged.ADMIN_PASSWORD_SALT;
+    process.env.ADMIN_PASSWORD_HASH = merged.ADMIN_PASSWORD_HASH;
+    process.env.ADMIN_SESSION_SECRET = merged.ADMIN_SESSION_SECRET;
+  }
 }
 
-export function isAdminPasswordConfigured(authFilePath: string = DEFAULT_AUTH_FILE_PATH): boolean {
+export function isAdminPasswordConfigured(envFilePath: string = DEFAULT_ENV_LOCAL_PATH): boolean {
   if (isEnvPasswordLocked()) return true;
-  return Boolean(readServerAdminAuthRecord(authFilePath));
+  return Boolean(readServerAdminAuthRecord(envFilePath));
 }
 
 export function verifyAdminCredentials(
   emailOrUsername: string,
   password: string,
   storedAuth?: AdminAuthRecord | null,
-  authFilePath: string = DEFAULT_AUTH_FILE_PATH
+  envFilePath: string = DEFAULT_ENV_LOCAL_PATH
 ): boolean {
-  const expectedEmail = getExpectedAdminEmail();
+  const expectedEmail = getExpectedAdminEmail(envFilePath);
   const normalizedInputEmail = (emailOrUsername || '').trim().toLowerCase();
   if (!normalizedInputEmail || !password) return false;
   if (!safeEqualStrings(normalizedInputEmail, expectedEmail)) {
@@ -145,7 +199,7 @@ export function verifyAdminCredentials(
     return crypto.timingSafeEqual(passHash, expectedHash);
   }
 
-  const record = storedAuth ?? readServerAdminAuthRecord(authFilePath);
+  const record = storedAuth ?? readServerAdminAuthRecord(envFilePath);
   if (!record?.passwordHash || !record?.passwordSalt) {
     return false;
   }
@@ -158,37 +212,6 @@ export function verifyAdminCredentials(
   } catch {
     return false;
   }
-}
-
-export function setupInitialAdminCredentials(
-  email: string,
-  password: string,
-  authFilePath: string = DEFAULT_AUTH_FILE_PATH
-): { ok: true; record: ServerAdminAuthRecord } | { ok: false; status: number; error: string } {
-  if (isAdminPasswordConfigured(authFilePath)) {
-    return { ok: false, status: 409, error: 'Admin credentials are already configured.' };
-  }
-
-  const expectedEmail = getExpectedAdminEmail();
-  const normalizedEmail = (email || '').trim().toLowerCase();
-  if (!normalizedEmail || !safeEqualStrings(normalizedEmail, expectedEmail)) {
-    return { ok: false, status: 403, error: 'Invalid administrator email for initial setup.' };
-  }
-
-  const strengthError = validatePasswordStrength(password);
-  if (strengthError) {
-    return { ok: false, status: 400, error: strengthError };
-  }
-
-  const { passwordHash, passwordSalt } = hashPasswordWithSalt(password);
-  const record: ServerAdminAuthRecord = {
-    email: expectedEmail,
-    passwordHash,
-    passwordSalt,
-    updatedAt: new Date().toISOString(),
-  };
-  writeServerAdminAuthRecord(record, authFilePath);
-  return { ok: true, record };
 }
 
 function getRateLimitKey(req: NextRequest): string {
@@ -276,27 +299,48 @@ export function verifySessionToken(token: string | undefined | null): boolean {
   }
 }
 
+function addCandidateHostFromUrl(candidateHosts: Set<string>, rawUrl: string | undefined) {
+  if (!rawUrl || !rawUrl.trim()) return;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.host) {
+      candidateHosts.add(parsed.host.toLowerCase());
+      if (parsed.host.startsWith('ais-dev-')) {
+        candidateHosts.add(parsed.host.replace(/^ais-dev-/, 'ais-pre-').toLowerCase());
+      }
+    }
+  } catch {
+    // Ignore invalid URL env values
+  }
+}
+
 export function verifyOrigin(req: NextRequest): boolean {
   const origin = req.headers.get('origin');
   const requestedWith = req.headers.get('x-requested-with');
   if (!origin) {
     return Boolean(requestedWith);
   }
+
+  const candidateHosts = new Set<string>();
   const forwardedHost = req.headers.get('x-forwarded-host');
   const directHost = req.headers.get('host');
-  const candidateHosts = new Set<string>();
+
   if (forwardedHost) {
     for (const part of forwardedHost.split(',')) {
-      const trimmed = part.trim();
+      const trimmed = part.trim().toLowerCase();
       if (trimmed) candidateHosts.add(trimmed);
     }
   }
-  if (directHost) candidateHosts.add(directHost.trim());
+  if (directHost) candidateHosts.add(directHost.trim().toLowerCase());
+  if (req.nextUrl?.host) candidateHosts.add(req.nextUrl.host.toLowerCase());
+
+  addCandidateHostFromUrl(candidateHosts, process.env.APP_URL);
+  addCandidateHostFromUrl(candidateHosts, process.env.NEXT_PUBLIC_SITE_URL);
 
   if (candidateHosts.size === 0) return false;
   try {
-    const parsed = new URL(origin);
-    return candidateHosts.has(parsed.host);
+    const parsedOrigin = new URL(origin);
+    return candidateHosts.has(parsedOrigin.host.toLowerCase());
   } catch {
     return false;
   }
@@ -304,7 +348,7 @@ export function verifyOrigin(req: NextRequest): boolean {
 
 export function buildSessionCookieHeader(req: NextRequest, token: string, maxAgeSeconds: number): string {
   const proto = req.headers.get('x-forwarded-proto') || req.nextUrl.protocol.replace(':', '');
-  const isHttps = proto === 'https';
+  const isHttps = proto === 'https' || (req.headers.get('origin') || '').startsWith('https://');
   if (isHttps) {
     return `${COOKIE_NAME}=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
   }

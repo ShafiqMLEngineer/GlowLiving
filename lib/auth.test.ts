@@ -7,30 +7,33 @@ import { NextRequest } from 'next/server';
 import {
   createSessionToken,
   getExpectedAdminEmail,
+  hashPasswordWithSalt,
   isAdminPasswordConfigured,
-  setupInitialAdminCredentials,
   verifyAdminCredentials,
   verifyOrigin,
   verifySessionToken,
+  writeServerAdminAuthRecord,
 } from './auth';
 
-function withTempAuthPath(fn: (authPath: string) => void) {
+function withTempEnvPath(fn: (envPath: string) => void) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-auth-test-'));
-  const authPath = path.join(tmpDir, '.admin-auth.json');
+  const envPath = path.join(tmpDir, '.env.local');
   try {
-    fn(authPath);
+    fn(envPath);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-test('getExpectedAdminEmail defaults to zsham433@gmail.com', () => {
+test('getExpectedAdminEmail reads env override or defaults to zsham433@gmail.com', () => {
   const prevEmail = process.env.ADMIN_EMAIL;
   const prevUser = process.env.ADMIN_USERNAME;
   delete process.env.ADMIN_EMAIL;
   delete process.env.ADMIN_USERNAME;
   try {
-    assert.equal(getExpectedAdminEmail(), 'zsham433@gmail.com');
+    withTempEnvPath((envPath) => {
+      assert.equal(getExpectedAdminEmail(envPath), 'zsham433@gmail.com');
+    });
   } finally {
     if (prevEmail !== undefined) process.env.ADMIN_EMAIL = prevEmail;
     if (prevUser !== undefined) process.env.ADMIN_USERNAME = prevUser;
@@ -39,65 +42,60 @@ test('getExpectedAdminEmail defaults to zsham433@gmail.com', () => {
 
 test('unconfigured auth rejects all credentials without hardcoded fallback', () => {
   const prevPass = process.env.ADMIN_PASSWORD;
+  const prevHash = process.env.ADMIN_PASSWORD_HASH;
+  const prevSalt = process.env.ADMIN_PASSWORD_SALT;
   delete process.env.ADMIN_PASSWORD;
+  delete process.env.ADMIN_PASSWORD_HASH;
+  delete process.env.ADMIN_PASSWORD_SALT;
   try {
-    withTempAuthPath((authPath) => {
-      assert.equal(isAdminPasswordConfigured(authPath), false);
+    withTempEnvPath((envPath) => {
+      assert.equal(isAdminPasswordConfigured(envPath), false);
       assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', 'any-password-here', undefined, authPath),
+        verifyAdminCredentials('zsham433@gmail.com', 'any-password-here', undefined, envPath),
         false
       );
     });
   } finally {
     if (prevPass !== undefined) process.env.ADMIN_PASSWORD = prevPass;
+    if (prevHash !== undefined) process.env.ADMIN_PASSWORD_HASH = prevHash;
+    if (prevSalt !== undefined) process.env.ADMIN_PASSWORD_SALT = prevSalt;
   }
 });
 
-test('setupInitialAdminCredentials enforces email, strength, one-time claim, and scrypt hashing', () => {
+test('writeServerAdminAuthRecord stores salted scrypt hash in .env.local and verifies credentials', () => {
   const prevPass = process.env.ADMIN_PASSWORD;
   delete process.env.ADMIN_PASSWORD;
   try {
-    withTempAuthPath((authPath) => {
-      const wrongEmail = setupInitialAdminCredentials(
-        'attacker@example.com',
-        'StrongPass1234!',
-        authPath
-      );
-      assert.equal(wrongEmail.ok, false);
-      if (!wrongEmail.ok) assert.equal(wrongEmail.status, 403);
-
-      const weakPass = setupInitialAdminCredentials('zsham433@gmail.com', 'short', authPath);
-      assert.equal(weakPass.ok, false);
-      if (!weakPass.ok) assert.equal(weakPass.status, 400);
-
+    withTempEnvPath((envPath) => {
       const samplePass = ['Test', 'Admin', '#2026!'].join('-');
-      const created = setupInitialAdminCredentials('Zsham433@gmail.com', samplePass, authPath);
-      assert.equal(created.ok, true);
-      assert.equal(isAdminPasswordConfigured(authPath), true);
+      const { passwordHash, passwordSalt } = hashPasswordWithSalt(samplePass);
+      writeServerAdminAuthRecord(
+        {
+          email: 'zsham433@gmail.com',
+          passwordHash,
+          passwordSalt,
+          updatedAt: '2026-12-15T00:00:00.000Z',
+        },
+        envPath
+      );
 
-      const rawFile = fs.readFileSync(authPath, 'utf8');
+      assert.equal(isAdminPasswordConfigured(envPath), true);
+      const rawFile = fs.readFileSync(envPath, 'utf8');
       assert.equal(rawFile.includes(samplePass), false);
+      assert.equal(rawFile.includes('ADMIN_PASSWORD_HASH='), true);
 
       assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', samplePass, undefined, authPath),
+        verifyAdminCredentials('Zsham433@gmail.com', samplePass, undefined, envPath),
         true
       );
       assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', 'wrong-pass-999', undefined, authPath),
+        verifyAdminCredentials('zsham433@gmail.com', 'wrong-pass-999', undefined, envPath),
         false
       );
       assert.equal(
-        verifyAdminCredentials('other@gmail.com', samplePass, undefined, authPath),
+        verifyAdminCredentials('other@gmail.com', samplePass, undefined, envPath),
         false
       );
-
-      const secondAttempt = setupInitialAdminCredentials(
-        'zsham433@gmail.com',
-        'AnotherStrongPass123!',
-        authPath
-      );
-      assert.equal(secondAttempt.ok, false);
-      if (!secondAttempt.ok) assert.equal(secondAttempt.status, 409);
     });
   } finally {
     if (prevPass !== undefined) process.env.ADMIN_PASSWORD = prevPass;
@@ -109,18 +107,18 @@ test('verifyAdminCredentials validates against ADMIN_PASSWORD env override', () 
   const envSecret = ['Env', 'Secret', '2026!'].join('-');
   process.env.ADMIN_PASSWORD = envSecret;
   try {
-    withTempAuthPath((authPath) => {
-      assert.equal(isAdminPasswordConfigured(authPath), true);
+    withTempEnvPath((envPath) => {
+      assert.equal(isAdminPasswordConfigured(envPath), true);
       assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', envSecret, undefined, authPath),
+        verifyAdminCredentials('zsham433@gmail.com', envSecret, undefined, envPath),
         true
       );
       assert.equal(
-        verifyAdminCredentials('zsham433@gmail.com', 'wrong', undefined, authPath),
+        verifyAdminCredentials('zsham433@gmail.com', 'wrong', undefined, envPath),
         false
       );
       assert.equal(
-        verifyAdminCredentials('other@gmail.com', envSecret, undefined, authPath),
+        verifyAdminCredentials('other@gmail.com', envSecret, undefined, envPath),
         false
       );
     });
@@ -142,28 +140,47 @@ test('createSessionToken and verifySessionToken reject tampering and foreign ema
   assert.equal(verifySessionToken(wrongUserToken), false);
 });
 
-test('verifyOrigin enforces same-host Origin or X-Requested-With header', () => {
-  const missingOriginNoHeader = new NextRequest('http://localhost:3000/api/auth/login', {
-    method: 'POST',
-    headers: { host: 'localhost:3000' },
-  });
-  assert.equal(verifyOrigin(missingOriginNoHeader), false);
+test('verifyOrigin allows proxied APP_URL host while rejecting cross-site origins', () => {
+  const prevAppUrl = process.env.APP_URL;
+  process.env.APP_URL = 'https://ais-dev-example.asia-northeast1.run.app';
+  try {
+    const missingOriginNoHeader = new NextRequest('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: { host: 'localhost:3000' },
+    });
+    assert.equal(verifyOrigin(missingOriginNoHeader), false);
 
-  const withHeader = new NextRequest('http://localhost:3000/api/auth/login', {
-    method: 'POST',
-    headers: { host: 'localhost:3000', 'x-requested-with': 'XMLHttpRequest' },
-  });
-  assert.equal(verifyOrigin(withHeader), true);
+    const withHeader = new NextRequest('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: { host: 'localhost:3000', 'x-requested-with': 'XMLHttpRequest' },
+    });
+    assert.equal(verifyOrigin(withHeader), true);
 
-  const crossOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
-    method: 'POST',
-    headers: { host: 'localhost:3000', origin: 'https://evil.example' },
-  });
-  assert.equal(verifyOrigin(crossOrigin), false);
+    const crossOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: { host: 'localhost:3000', origin: 'https://evil.example' },
+    });
+    assert.equal(verifyOrigin(crossOrigin), false);
 
-  const sameOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
-    method: 'POST',
-    headers: { host: 'localhost:3000', origin: 'http://localhost:3000' },
-  });
-  assert.equal(verifyOrigin(sameOrigin), true);
+    const proxiedOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: {
+        host: 'localhost:3000',
+        origin: 'https://ais-dev-example.asia-northeast1.run.app',
+      },
+    });
+    assert.equal(verifyOrigin(proxiedOrigin), true);
+
+    const sharedProxyOrigin = new NextRequest('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: {
+        host: 'localhost:3000',
+        origin: 'https://ais-pre-example.asia-northeast1.run.app',
+      },
+    });
+    assert.equal(verifyOrigin(sharedProxyOrigin), true);
+  } finally {
+    if (prevAppUrl !== undefined) process.env.APP_URL = prevAppUrl;
+    else delete process.env.APP_URL;
+  }
 });

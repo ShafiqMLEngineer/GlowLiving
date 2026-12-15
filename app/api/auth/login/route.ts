@@ -26,8 +26,8 @@ export async function POST(req: NextRequest) {
 
   if (!isAdminPasswordConfigured()) {
     return NextResponse.json(
-      { error: 'Admin password is not configured yet. Complete initial setup first.' },
-      { status: 428 }
+      { error: 'Admin password is not configured on the server.' },
+      { status: 503 }
     );
   }
 

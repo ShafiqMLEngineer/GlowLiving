@@ -229,11 +229,19 @@ export default function AdminDashboardClient({
     try {
       await signInWithGoogle();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Google sign-in failed.';
-      if (!message.includes('popup-closed-by-user')) {
-        setFirebaseSyncError(message);
-        showNotice(message, 'error');
+      const raw = err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (raw.includes('popup-closed-by-user')) {
+        return;
       }
+      let friendly = raw;
+      if (raw.includes('popup-blocked')) {
+        friendly = 'Popup was blocked by your browser. Please allow popups for this site and try again.';
+      } else if (raw.includes('unauthorized-domain')) {
+        friendly =
+          'This preview domain is not in Firebase Authorized Domains yet. Add this hostname under Firebase Console → Authentication → Settings → Authorized domains.';
+      }
+      setFirebaseSyncError(friendly);
+      showNotice(friendly, 'error');
     } finally {
       setFirebaseConnecting(false);
     }
