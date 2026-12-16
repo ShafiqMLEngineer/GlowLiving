@@ -122,15 +122,9 @@ export default function AdminDashboardClient({
     user,
     authReady,
     isAdminUser,
-    adminCheckLoading,
-    signInWithGoogle,
-    signOutUser,
     sendPasswordReset,
     updateUserPassword,
   } = useFirebase();
-
-  const [firebaseSyncError, setFirebaseSyncError] = useState<string | null>(null);
-  const [firebaseConnecting, setFirebaseConnecting] = useState(false);
 
   // Account password update state
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
@@ -228,31 +222,6 @@ export default function AdminDashboardClient({
       setAdsTxt((prev) => prev || initialAdsTxt);
     }
   }, [authReady, isAdminUser, initialAdsTxt, loadAdminData, seedData]);
-
-  const handleConnectFirebaseGoogle = async () => {
-    if (firebaseConnecting) return;
-    setFirebaseSyncError(null);
-    setFirebaseConnecting(true);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Google sign-in failed.';
-      if (raw.includes('popup-closed-by-user')) {
-        return;
-      }
-      let friendly = raw;
-      if (raw.includes('popup-blocked')) {
-        friendly = 'Popup was blocked by your browser. Please allow popups for this site and try again.';
-      } else if (raw.includes('unauthorized-domain')) {
-        friendly =
-          'This preview domain is not in Firebase Authorized Domains yet. Add this hostname under Firebase Console → Authentication → Settings → Authorized domains.';
-      }
-      setFirebaseSyncError(friendly);
-      showNotice(friendly, 'error');
-    } finally {
-      setFirebaseConnecting(false);
-    }
-  };
 
   const handleLogout = async () => {
     setDb(null);
@@ -1145,45 +1114,6 @@ export default function AdminDashboardClient({
               </button>
             </div>
           </div>
-
-          {/* Firebase Cloud Sync Banner when Email+Password is unlocked without verified Firebase Auth */}
-          {authReady && !adminCheckLoading && !isAdminUser && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1 max-w-2xl">
-                <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Connect Verified Firebase Session for Cloud Writes</span>
-                </div>
-                <p className="text-xs text-amber-800 leading-relaxed">
-                  {user
-                    ? `Firebase is currently signed in as ${user.email}, which lacks Firestore admin permissions. Switch to ${adminMeta.email} to read private inbox/subscribers and save changes to Firestore.`
-                    : `Your Email & Password session is verified. Connect your verified ${adminMeta.email} Google account (or enable Email/Password sign-in in Firebase Console) to sync writes to Firestore & Storage.`}
-                </p>
-                {firebaseSyncError && (
-                  <p className="text-xs text-rose-700 font-medium">{firebaseSyncError}</p>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {user && (
-                  <button
-                    type="button"
-                    onClick={() => signOutUser()}
-                    className="px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-xs font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
-                  >
-                    Disconnect Google
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleConnectFirebaseGoogle}
-                  disabled={firebaseConnecting}
-                  className="px-4 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {firebaseConnecting ? 'Connecting...' : 'Connect Google for Cloud Sync'}
-                </button>
-              </div>
-            </div>
-          )}
 
           {loadingDb || !db || !settingsDraft ? (
             <div className="bg-white rounded-xl p-10 border border-[#2B2B2B]/10 text-center text-sm text-[#6B6266]">

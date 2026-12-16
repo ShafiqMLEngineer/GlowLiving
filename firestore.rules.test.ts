@@ -72,6 +72,8 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   assert.ok(rules.includes('request.auth.token.email_verified == true'));
   assert.ok(rules.includes('match /users/{uid}'));
   assert.ok(rules.includes('isUserDocAdmin()'));
+  assert.ok(!rules.includes('sfq433@gmail.com'));
+  assert.ok(rules.includes('zsham433@gmail.com'));
   assert.ok(rules.includes("incoming().role == 'user'"));
   assert.ok(rules.includes('match /contactMessages/{messageId}'));
   assert.ok(rules.includes('match /newsletterSubscribers/{subscriberId}'));
@@ -84,6 +86,8 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
 test('storage.rules secures /blogs/, /images/, and /uploads/ for verified admin uploads', () => {
   const storageRules = fs.readFileSync('storage.rules', 'utf8');
   assert.ok(storageRules.includes('allow read, write: if false;'));
+  assert.ok(!storageRules.includes('sfq433@gmail.com'));
+  assert.ok(storageRules.includes('zsham433@gmail.com'));
   assert.ok(storageRules.includes('match /blogs/{fileName}'));
   assert.ok(storageRules.includes('isAdminStorageUser() && isValidImageUpload()'));
   assert.ok(storageRules.includes("data.role == 'admin'"));

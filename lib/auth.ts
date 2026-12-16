@@ -80,6 +80,10 @@ export async function verifyFirebaseIdToken(
     const uid = userInfo.localId;
     const email = userInfo.email.trim().toLowerCase();
 
+    if (!isConfiguredAdminEmail(email)) {
+      return { ok: false, reason: 'not_admin', email };
+    }
+
     if (!userInfo.emailVerified) {
       return { ok: false, reason: 'unverified_email', email };
     }
@@ -102,20 +106,6 @@ export async function verifyFirebaseIdToken(
         return { ok: true, uid, email, role: 'admin' };
       }
       return { ok: false, reason: 'not_admin', email };
-    }
-
-    if (isConfiguredAdminEmail(email)) {
-      return { ok: true, uid, email, role: 'admin' };
-    }
-
-    const legacyAdminUrl = `${firestoreDocBase}/admins/${encodeURIComponent(uid)}?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-    const legacyAdminRes = await fetchImpl(legacyAdminUrl, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${idToken}` },
-      cache: 'no-store',
-    });
-    if (legacyAdminRes.ok) {
-      return { ok: true, uid, email, role: 'admin' };
     }
 
     return { ok: false, reason: 'not_admin', email };

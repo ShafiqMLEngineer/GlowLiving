@@ -51,17 +51,17 @@ test('verifyFirebaseIdToken requires verified email and role == admin in users/{
   assert.equal(unverifiedRes.ok, false);
   if (!unverifiedRes.ok) assert.equal(unverifiedRes.reason, 'unverified_email');
 
-  const nonAdminFetch = (async (url: string | URL | Request) => {
+  const nonAdminRoleFetch = (async (url: string | URL | Request) => {
     const target = String(url);
     if (target.includes('accounts:lookup')) {
       return new Response(
         JSON.stringify({
-          users: [{ localId: 'uid-user', email: 'visitor@example.com', emailVerified: true }],
+          users: [{ localId: 'uid-admin', email: 'zsham433@gmail.com', emailVerified: true }],
         }),
         { status: 200 }
       );
     }
-    if (target.includes('/users/uid-user')) {
+    if (target.includes('/users/uid-admin')) {
       return new Response(
         JSON.stringify({
           fields: { role: { stringValue: 'user' } },
@@ -72,16 +72,41 @@ test('verifyFirebaseIdToken requires verified email and role == admin in users/{
     return new Response('{}', { status: 404 });
   }) as unknown as typeof fetch;
 
-  const nonAdminRes = await verifyFirebaseIdToken(token, nonAdminFetch);
-  assert.equal(nonAdminRes.ok, false);
-  if (!nonAdminRes.ok) assert.equal(nonAdminRes.reason, 'not_admin');
+  const nonAdminRoleRes = await verifyFirebaseIdToken(token, nonAdminRoleFetch);
+  assert.equal(nonAdminRoleRes.ok, false);
+  if (!nonAdminRoleRes.ok) assert.equal(nonAdminRoleRes.reason, 'not_admin');
+
+  const wrongEmailFetch = (async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'uid-other', email: 'other@example.com', emailVerified: true }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.includes('/users/uid-other')) {
+      return new Response(
+        JSON.stringify({
+          fields: { role: { stringValue: 'admin' } },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  const wrongEmailRes = await verifyFirebaseIdToken(token, wrongEmailFetch);
+  assert.equal(wrongEmailRes.ok, false);
+  if (!wrongEmailRes.ok) assert.equal(wrongEmailRes.reason, 'not_admin');
 
   const validAdminFetch = (async (url: string | URL | Request) => {
     const target = String(url);
     if (target.includes('accounts:lookup')) {
       return new Response(
         JSON.stringify({
-          users: [{ localId: 'uid-admin', email: 'custom-admin@example.com', emailVerified: true }],
+          users: [{ localId: 'uid-admin', email: 'zsham433@gmail.com', emailVerified: true }],
         }),
         { status: 200 }
       );
@@ -101,6 +126,7 @@ test('verifyFirebaseIdToken requires verified email and role == admin in users/{
   assert.equal(validAdminRes.ok, true);
   if (validAdminRes.ok) {
     assert.equal(validAdminRes.uid, 'uid-admin');
+    assert.equal(validAdminRes.email, 'zsham433@gmail.com');
     assert.equal(validAdminRes.role, 'admin');
   }
 });

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -16,24 +15,8 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { AdminBootstrapPayload } from '@/lib/adminBootstrap';
+import { isConfiguredAdminEmail } from '@/lib/adminConfig';
 import { useFirebase } from '@/lib/firebaseProvider';
-
-const AdminDashboardClient = dynamic(() => import('@/components/AdminDashboardClient'), {
-  ssr: false,
-  loading: () => (
-    <main className="max-w-md mx-auto px-5 py-16">
-      <div className="bg-white rounded-xl p-8 shadow-[0_14px_40px_rgba(43,43,43,0.08)] text-center text-sm text-[#6B6266]">
-        Loading editorial studio...
-      </div>
-    </main>
-  ),
-});
-
-interface AdminGateShellProps {
-  initialAuthenticated: boolean;
-  initialData: AdminBootstrapPayload | null;
-}
 
 function mapFirebaseAuthError(err: unknown): string {
   const code =
@@ -43,41 +26,32 @@ function mapFirebaseAuthError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err || '');
   const combined = `${code} ${msg}`;
 
+  if (msg === 'Unauthorized access') {
+    return 'Unauthorized access';
+  }
   if (combined.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is currently disabled in Firebase Console. Enable Email/Password under Authentication → Sign-in method (or sign in with Google below).';
+    return 'Email/Password sign-in is currently disabled in Firebase Console. Enable Email/Password under Authentication → Sign-in method.';
   }
   if (
     combined.includes('auth/invalid-credential') ||
     combined.includes('auth/wrong-password') ||
     combined.includes('auth/user-not-found')
   ) {
-    return 'Invalid email or password. Verify this administrator account exists in Firebase Authentication and try again.';
+    return 'Invalid email or password. Verify your administrator credentials in Firebase Authentication and try again.';
   }
   if (combined.includes('auth/invalid-email')) {
     return 'Please enter a valid email address.';
   }
   if (combined.includes('auth/too-many-requests')) {
-    return 'Too many failed sign-in attempts. Please wait a few minutes or reset your password.';
+    return 'Too many failed sign-in attempts. Please wait a few minutes or use Forgot password.';
   }
   if (combined.includes('auth/network-request-failed')) {
     return 'Network error while contacting Firebase Authentication. Please check your connection.';
   }
-  if (combined.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser. Allow popups for this site and try again.';
-  }
-  if (combined.includes('auth/unauthorized-domain')) {
-    return 'Add this domain under Firebase Console → Authentication → Settings → Authorized domains.';
-  }
-  if (combined.includes('auth/popup-closed-by-user')) {
-    return '';
-  }
   return msg || 'Unable to sign in.';
 }
 
-export default function AdminGateShell({
-  initialAuthenticated,
-  initialData,
-}: AdminGateShellProps) {
+export default function AdminGateShell() {
   const router = useRouter();
   const {
     user,
@@ -85,84 +59,29 @@ export default function AdminGateShell({
     isAdminUser,
     adminCheckLoading,
     adminAccessError,
+    sessionSynced,
     signInWithEmailPassword,
-    signInWithGoogle,
     signOutUser,
     sendVerificationEmail,
     reloadCurrentUser,
     sendPasswordReset,
   } = useFirebase();
 
-  const [bootstrapData, setBootstrapData] = useState<AdminBootstrapPayload | null>(initialData);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [loadingBootstrap, setLoadingBootstrap] = useState(false);
-
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
-  const loadProtectedBootstrap = useCallback(async (token: string | null) => {
-    const headers: HeadersInit = {
-      'X-Requested-With': 'XMLHttpRequest',
-    };
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-    const res = await fetch('/api/admin/bootstrap', {
-      method: 'GET',
-      headers,
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      const payload = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(payload.error || 'Could not load admin workspace.');
-    }
-    return (await res.json()) as AdminBootstrapPayload;
-  }, []);
-
   useEffect(() => {
-    let active = true;
-    if (!authReady) return;
-
-    if (!user || !isAdminUser) {
-      setAuthToken(null);
-      if (!initialAuthenticated) {
-        setBootstrapData(null);
-      }
-      return;
+    if (!authReady || adminCheckLoading) return;
+    if (user && isAdminUser && sessionSynced) {
+      router.replace('/decoradmin/dashboard');
     }
-
-    const syncAdminWorkspace = async () => {
-      setLoadingBootstrap(true);
-      try {
-        const token = await user.getIdToken();
-        if (!active) return;
-        setAuthToken(token);
-        if (!bootstrapData) {
-          const data = await loadProtectedBootstrap(token);
-          if (!active) return;
-          setBootstrapData(data);
-        }
-      } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Could not load admin workspace.');
-      } finally {
-        if (active) setLoadingBootstrap(false);
-      }
-    };
-
-    void syncAdminWorkspace();
-    return () => {
-      active = false;
-    };
-  }, [authReady, bootstrapData, initialAuthenticated, isAdminUser, loadProtectedBootstrap, user]);
+  }, [authReady, adminCheckLoading, isAdminUser, router, sessionSynced, user]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,14 +95,15 @@ export default function AdminGateShell({
       return;
     }
 
+    if (!isConfiguredAdminEmail(trimmedEmail)) {
+      setError('Unauthorized access');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const signedInUser = await signInWithEmailPassword(trimmedEmail, password);
+      await signInWithEmailPassword(trimmedEmail, password);
       setPassword('');
-      if (signedInUser.emailVerified) {
-        const token = await signedInUser.getIdToken(true);
-        setAuthToken(token);
-      }
     } catch (err) {
       const mapped = mapFirebaseAuthError(err);
       if (mapped) setError(mapped);
@@ -192,29 +112,14 @@ export default function AdminGateShell({
     }
   };
 
-  const handleGoogleLogin = async () => {
-    if (googleBusy) return;
-    setError(null);
-    setInfoNotice(null);
-    setGoogleBusy(true);
-    try {
-      const signedInUser = await signInWithGoogle();
-      if (signedInUser.emailVerified) {
-        const token = await signedInUser.getIdToken(true);
-        setAuthToken(token);
-      }
-    } catch (err) {
-      const mapped = mapFirebaseAuthError(err);
-      if (mapped) setError(mapped);
-    } finally {
-      setGoogleBusy(false);
-    }
-  };
-
   const handlePasswordReset = async () => {
     const trimmed = email.trim();
     if (!trimmed) {
-      setError('Enter your administrator email address first to receive a password reset email.');
+      setError('Enter your administrator email address first to receive a password reset link.');
+      return;
+    }
+    if (!isConfiguredAdminEmail(trimmed)) {
+      setError('Unauthorized access');
       return;
     }
     setError(null);
@@ -237,7 +142,7 @@ export default function AdminGateShell({
     setVerifyBusy(true);
     try {
       await sendVerificationEmail();
-      setInfoNotice('Verification email sent. Confirm the link in your inbox, then click Refresh.');
+      setInfoNotice('Verification email sent. Confirm the link in your inbox, then click I Verified My Email.');
     } catch (err) {
       setError(mapFirebaseAuthError(err) || 'Could not send verification email.');
     } finally {
@@ -258,14 +163,12 @@ export default function AdminGateShell({
     }
   };
 
-  const handleServerLogout = useCallback(async () => {
+  const handleSignOut = useCallback(async () => {
     try {
       await signOutUser();
     } catch {
       // Ignore Firebase sign-out error
     }
-    setAuthToken(null);
-    setBootstrapData(null);
     setEmail('');
     setPassword('');
     setError(null);
@@ -273,31 +176,27 @@ export default function AdminGateShell({
     router.refresh();
   }, [router, signOutUser]);
 
-  if (user && isAdminUser && bootstrapData) {
-    return (
-      <AdminDashboardClient
-        seedData={bootstrapData.seedData}
-        initialAdsTxt={bootstrapData.initialAdsTxt}
-        localMediaFiles={bootstrapData.localMediaFiles}
-        adminMeta={bootstrapData.adminMeta}
-        authToken={authToken}
-        onServerLogout={handleServerLogout}
-      />
-    );
-  }
-
-  if (!authReady || adminCheckLoading || loadingBootstrap) {
+  if (!authReady || adminCheckLoading || (user && isAdminUser && sessionSynced)) {
     return (
       <main className="min-h-[72vh] flex items-center justify-center px-5 py-14">
         <div className="w-full max-w-md bg-white rounded-xl border border-[#2B2B2B]/10 p-8 shadow-[0_14px_40px_rgba(43,43,43,0.08)] text-center space-y-2">
           <Lock className="w-5 h-5 mx-auto text-[#5E6E5F]" />
-          <p className="text-xs text-[#6B6266]">Verifying administrator session...</p>
+          <p className="text-xs text-[#6B6266]">
+            {user && isAdminUser && sessionSynced
+              ? 'Redirecting to dashboard...'
+              : 'Verifying administrator session...'}
+          </p>
         </div>
       </main>
     );
   }
 
-  const displayedError = error || adminAccessError;
+  const displayedError =
+    error ||
+    adminAccessError ||
+    (user && isAdminUser && !sessionSynced
+      ? 'Could not establish the browser session cookie. Allow cookies for this site and try signing in again.'
+      : null);
 
   return (
     <main className="min-h-[72vh] flex items-center justify-center px-5 py-14">
@@ -312,7 +211,7 @@ export default function AdminGateShell({
         </h1>
 
         <p className="text-xs text-[#6B6266] mb-6 leading-relaxed">
-          Sign in with your verified administrator account to open the editorial dashboard.
+          Sign in with your verified administrator email and password to open the editorial dashboard.
         </p>
 
         {displayedError && (
@@ -352,7 +251,7 @@ export default function AdminGateShell({
               <div className="pt-1">
                 <button
                   type="button"
-                  onClick={handleServerLogout}
+                  onClick={handleSignOut}
                   className="text-[11px] underline font-medium text-rose-900 inline-flex items-center gap-1 cursor-pointer"
                 >
                   <LogOut className="w-3 h-3" />
@@ -408,7 +307,7 @@ export default function AdminGateShell({
                 className="text-[11px] text-[#5E6E5F] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <KeyRound className="w-3 h-3" />
-                <span>{resetBusy ? 'Sending...' : 'Reset password'}</span>
+                <span>{resetBusy ? 'Sending...' : 'Forgot password?'}</span>
               </button>
             </div>
             <div className="relative">
@@ -436,28 +335,13 @@ export default function AdminGateShell({
 
           <button
             type="submit"
-            disabled={submitting || googleBusy}
+            disabled={submitting}
             className="w-full py-2.5 px-4 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold hover:bg-[#8A9A8B] transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>{submitting ? 'Signing in...' : 'Sign In with Email & Password'}</span>
+            <span>{submitting ? 'Signing in...' : 'Sign In'}</span>
           </button>
         </form>
-
-        <div className="my-4 flex items-center gap-3 text-[11px] text-[#6B6266]">
-          <div className="flex-1 h-px bg-[#2B2B2B]/10" />
-          <span>or</span>
-          <div className="flex-1 h-px bg-[#2B2B2B]/10" />
-        </div>
-
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          disabled={googleBusy || submitting}
-          className="w-full py-2.5 px-4 rounded-xl bg-white border border-[#2B2B2B]/15 text-[#2B2B2B] text-xs font-semibold hover:bg-[#FFF0F5] transition-colors cursor-pointer disabled:opacity-50"
-        >
-          {googleBusy ? 'Connecting Google...' : 'Sign In with Google'}
-        </button>
 
         <div className="mt-6 pt-4 border-t border-[#2B2B2B]/10 flex items-center justify-between text-[11px] text-[#6B6266]">
           <Link

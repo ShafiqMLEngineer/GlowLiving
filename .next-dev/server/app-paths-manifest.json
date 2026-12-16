@@ -1,4 +1,7 @@
 {
+  "/_not-found/page": "app/_not-found/page.js",
+  "/decoradmin/dashboard/page": "app/decoradmin/dashboard/page.js",
+  "/decoradmin/page": "app/decoradmin/page.js",
   "/page": "app/page.js",
-  "/decoradmin/page": "app/decoradmin/page.js"
+  "/decoradmin/[...slug]/page": "app/decoradmin/[...slug]/page.js"
 }

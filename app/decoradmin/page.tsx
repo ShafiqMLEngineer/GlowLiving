@@ -1,7 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import AdminGateShell from '@/components/AdminGateShell';
-import { getAuthenticatedAdminBootstrap } from '@/lib/adminBootstrap';
 import { isAuthenticatedServerCookies } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -11,14 +11,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function DecorAdminPage() {
+export default async function DecorAdminLoginPage() {
   const authenticated = await isAuthenticatedServerCookies();
-  const initialData = authenticated ? await getAuthenticatedAdminBootstrap() : null;
+  if (authenticated) {
+    redirect('/decoradmin/dashboard');
+  }
 
-  return (
-    <AdminGateShell
-      initialAuthenticated={authenticated}
-      initialData={initialData}
-    />
-  );
+  return <AdminGateShell />;
 }

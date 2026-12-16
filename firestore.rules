@@ -29,22 +29,24 @@ service cloud.firestore {
 
     function isBootstrapAdminEmail() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'sfq433@gmail.com' ||
         request.auth.token.email == 'zsham433@gmail.com' ||
         request.auth.token.email == 'Zsham433@gmail.com'
       );
     }
 
+    function isUserDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
     function isUserDocAdmin() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+      return isUserDocExists()
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
     function isAdmin() {
-      return isVerifiedUser() && (
-        isBootstrapAdminEmail() ||
+      return isBootstrapAdminEmail() && (
         isUserDocAdmin() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        !isUserDocExists()
       );
     }
 
@@ -245,11 +247,8 @@ service cloud.firestore {
         && isValidUserAccount(incoming(), uid)
         && incoming().createdAt == request.time
         && (
-          isAdmin() ||
-          (request.auth.uid == uid && incoming().uid == request.auth.uid && (
-            (isBootstrapAdminEmail() && incoming().role == 'admin') ||
-            incoming().role == 'user'
-          ))
+          (isBootstrapAdminEmail() && request.auth.uid == uid && incoming().uid == request.auth.uid && incoming().role == 'admin') ||
+          (request.auth.uid == uid && incoming().uid == request.auth.uid && incoming().role == 'user')
         );
       allow update: if isAdmin()
         && isValidId(uid)

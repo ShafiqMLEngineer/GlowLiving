@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   onIdTokenChanged,
@@ -8,13 +8,12 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   updatePassword,
   User,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, testConnection } from '@/lib/firebase';
+import { auth, db, testConnection } from '@/lib/firebase';
 import { isConfiguredAdminEmail } from '@/lib/adminConfig';
 
 interface FirebaseContextValue {
@@ -24,7 +23,7 @@ interface FirebaseContextValue {
   adminRole: 'admin' | 'user' | null;
   adminCheckLoading: boolean;
   adminAccessError: string | null;
-  signInWithGoogle: () => Promise<User>;
+  sessionSynced: boolean;
   signInWithEmailPassword: (email: string, password: string) => Promise<User>;
   signOutUser: () => Promise<void>;
   sendVerificationEmail: () => Promise<void>;
@@ -40,9 +39,7 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   adminRole: null,
   adminCheckLoading: false,
   adminAccessError: null,
-  signInWithGoogle: async () => {
-    throw new Error('FirebaseProvider not mounted');
-  },
+  sessionSynced: false,
   signInWithEmailPassword: async () => {
     throw new Error('FirebaseProvider not mounted');
   },
@@ -88,10 +85,10 @@ class FirebaseErrorBoundary extends React.Component<
   }
 }
 
-async function syncServerSessionCookie(idToken: string | null) {
+async function syncServerSessionCookie(idToken: string | null): Promise<boolean> {
   try {
     if (idToken) {
-      await fetch('/api/auth/session', {
+      const res = await fetch('/api/auth/session', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -101,19 +98,28 @@ async function syncServerSessionCookie(idToken: string | null) {
         credentials: 'include',
         body: JSON.stringify({ action: 'sync' }),
       });
-    } else {
-      await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
+      if (!res.ok) return false;
+      const checkRes = await fetch('/api/auth/session', {
+        method: 'GET',
         credentials: 'include',
-        body: JSON.stringify({ action: 'logout' }),
+        cache: 'no-store',
       });
+      if (!checkRes.ok) return false;
+      const data = (await checkRes.json()) as { authenticated?: boolean };
+      return Boolean(data.authenticated);
     }
+    await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      credentials: 'include',
+      body: JSON.stringify({ action: 'logout' }),
+    });
+    return false;
   } catch {
-    // Non-fatal: bearer token header still authorizes API requests
+    return false;
   }
 }
 
@@ -124,21 +130,43 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [adminRole, setAdminRole] = useState<'admin' | 'user' | null>(null);
   const [adminCheckLoading, setAdminCheckLoading] = useState(false);
   const [adminAccessError, setAdminAccessError] = useState<string | null>(null);
+  const [sessionSynced, setSessionSynced] = useState(false);
+  const preserveAccessErrorRef = useRef<string | null>(null);
 
   const evaluateUserRole = useCallback(async (nextUser: User | null) => {
     setUser(nextUser);
     if (!nextUser) {
       setIsAdminUser(false);
       setAdminRole(null);
-      setAdminAccessError(null);
+      setSessionSynced(false);
+      if (preserveAccessErrorRef.current) {
+        setAdminAccessError(preserveAccessErrorRef.current);
+        preserveAccessErrorRef.current = null;
+      } else {
+        setAdminAccessError(null);
+      }
       setAdminCheckLoading(false);
       setAuthReady(true);
+      return;
+    }
+
+    if (!isConfiguredAdminEmail(nextUser.email)) {
+      preserveAccessErrorRef.current = 'Unauthorized access';
+      setIsAdminUser(false);
+      setAdminRole(null);
+      setSessionSynced(false);
+      setAdminAccessError('Unauthorized access');
+      setAdminCheckLoading(false);
+      setAuthReady(true);
+      await syncServerSessionCookie(null);
+      await signOut(auth).catch(() => {});
       return;
     }
 
     if (!nextUser.emailVerified) {
       setIsAdminUser(false);
       setAdminRole(null);
+      setSessionSynced(false);
       setAdminAccessError(
         `Email verification is required for ${nextUser.email || 'this account'}. Click "Send Verification Email", confirm the link in your inbox, then click "I Verified My Email".`
       );
@@ -161,61 +189,53 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           setIsAdminUser(true);
           setAdminAccessError(null);
           const idToken = await nextUser.getIdToken();
-          await syncServerSessionCookie(idToken);
+          const synced = await syncServerSessionCookie(idToken);
+          setSessionSynced(synced);
           return;
         }
+        preserveAccessErrorRef.current = 'Unauthorized access';
         setAdminRole('user');
         setIsAdminUser(false);
-        setAdminAccessError(
-          `Access denied: Firestore users/${nextUser.uid} has role "${data.role || 'user'}" instead of "admin".`
-        );
+        setSessionSynced(false);
+        setAdminAccessError('Unauthorized access');
+        await syncServerSessionCookie(null);
+        await signOut(auth).catch(() => {});
         return;
       }
 
-      if (isConfiguredAdminEmail(nextUser.email)) {
-        try {
-          await setDoc(userRef, {
-            uid: nextUser.uid,
-            email: (nextUser.email || '').trim().toLowerCase(),
-            role: 'admin',
-            createdAt: serverTimestamp(),
-          });
-        } catch {
-          // If Firestore write is blocked offline or quota-limited, bootstrap email still matches rules
-        }
+      await setDoc(userRef, {
+        uid: nextUser.uid,
+        email: (nextUser.email || '').trim().toLowerCase(),
+        role: 'admin',
+        createdAt: serverTimestamp(),
+      });
+      const verifiedSnap = await getDoc(userRef);
+      const verifiedRole = verifiedSnap.exists()
+        ? (verifiedSnap.data() as { role?: string }).role
+        : null;
+
+      if (verifiedRole === 'admin') {
         setAdminRole('admin');
         setIsAdminUser(true);
         setAdminAccessError(null);
         const idToken = await nextUser.getIdToken();
-        await syncServerSessionCookie(idToken);
+        const synced = await syncServerSessionCookie(idToken);
+        setSessionSynced(synced);
         return;
       }
 
-      const legacyAdminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-      if (legacyAdminSnap.exists()) {
-        setAdminRole('admin');
-        setIsAdminUser(true);
-        setAdminAccessError(null);
-        const idToken = await nextUser.getIdToken();
-        await syncServerSessionCookie(idToken);
-        return;
-      }
-
+      preserveAccessErrorRef.current = 'Unauthorized access';
       setAdminRole('user');
       setIsAdminUser(false);
-      setAdminAccessError(
-        `Access denied: ${nextUser.email || 'this account'} does not have role = "admin" in Firestore users/${nextUser.uid}.`
-      );
+      setSessionSynced(false);
+      setAdminAccessError('Unauthorized access');
+      await syncServerSessionCookie(null);
+      await signOut(auth).catch(() => {});
     } catch {
-      if (nextUser.emailVerified && isConfiguredAdminEmail(nextUser.email)) {
-        setAdminRole('admin');
-        setIsAdminUser(true);
-        setAdminAccessError(null);
-      } else {
-        setAdminRole(null);
-        setIsAdminUser(false);
-        setAdminAccessError('Could not verify administrator permissions with Firestore.');
-      }
+      setAdminRole(null);
+      setIsAdminUser(false);
+      setSessionSynced(false);
+      setAdminAccessError('Could not verify administrator permissions in Firestore.');
     } finally {
       setAdminCheckLoading(false);
       setAuthReady(true);
@@ -230,19 +250,19 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, [evaluateUserRole]);
 
-  const signInWithGoogle = async () => {
-    const result = await signInWithPopup(auth, googleProvider);
-    await evaluateUserRole(result.user);
-    return result.user;
-  };
-
   const signInWithEmailPassword = async (email: string, password: string) => {
-    const result = await signInWithEmailAndPassword(auth, email, password);
+    preserveAccessErrorRef.current = null;
+    if (!isConfiguredAdminEmail(email)) {
+      throw new Error('Unauthorized access');
+    }
+    const result = await signInWithEmailAndPassword(auth, email.trim(), password);
     await evaluateUserRole(result.user);
     return result.user;
   };
 
   const signOutUser = async () => {
+    preserveAccessErrorRef.current = null;
+    setSessionSynced(false);
     await syncServerSessionCookie(null);
     await signOut(auth);
   };
@@ -262,6 +282,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const sendPasswordReset = async (email: string) => {
+    if (!isConfiguredAdminEmail(email)) {
+      throw new Error('Unauthorized access');
+    }
     await sendPasswordResetEmail(auth, email.trim());
   };
 
@@ -284,7 +307,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           adminRole,
           adminCheckLoading,
           adminAccessError,
-          signInWithGoogle,
+          sessionSynced,
           signInWithEmailPassword,
           signOutUser,
           sendVerificationEmail,

@@ -8,12 +8,10 @@ service firebase.storage {
     function isAdminStorageUser() {
       return request.auth != null
         && request.auth.token.email_verified == true
+        && request.auth.token.email in ['zsham433@gmail.com', 'Zsham433@gmail.com']
         && (
-          request.auth.token.email in ['sfq433@gmail.com', 'zsham433@gmail.com', 'Zsham433@gmail.com']
-          || (
-            firestore.exists(/databases/ai-studio-remixremixbloomb-08db05f8-addc-4f96-81d1-024d6d1f28ca/documents/users/$(request.auth.uid))
-            && firestore.get(/databases/ai-studio-remixremixbloomb-08db05f8-addc-4f96-81d1-024d6d1f28ca/documents/users/$(request.auth.uid)).data.role == 'admin'
-          )
+          !firestore.exists(/databases/ai-studio-remixremixbloomb-08db05f8-addc-4f96-81d1-024d6d1f28ca/documents/users/$(request.auth.uid))
+          || firestore.get(/databases/ai-studio-remixremixbloomb-08db05f8-addc-4f96-81d1-024d6d1f28ca/documents/users/$(request.auth.uid)).data.role == 'admin'
         );
     }
 
