@@ -1,1 +1,1 @@
-self.__REACT_LOADABLE_MANIFEST="{}"
+self.__REACT_LOADABLE_MANIFEST="{\"components/DecorAdminDashboardShell.tsx -> @/components/AdminDashboardClient\":{\"id\":\"components/DecorAdminDashboardShell.tsx -> @/components/AdminDashboardClient\",\"files\":[\"static/chunks/_app-pages-browser_components_AdminDashboardClient_tsx.js\"]}}"

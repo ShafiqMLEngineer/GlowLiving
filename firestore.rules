@@ -28,10 +28,9 @@ service cloud.firestore {
     }
 
     function isBootstrapAdminEmail() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'zsham433@gmail.com' ||
-        request.auth.token.email == 'Zsham433@gmail.com'
-      );
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'zsham433@gmail.com';
     }
 
     function isUserDocExists() {
@@ -314,7 +313,7 @@ service cloud.firestore {
         allow list: if isValidId(postId) && (parentPostPublished(postId) || isAdmin());
         allow create: if isValidId(postId) && isValidId(commentId)
           && isValidComment(incoming(), postId, commentId)
-          && parentPostPublished(postId);
+          && (isAdmin() || parentPostPublished(postId));
         allow update: if false;
         allow delete: if isAdmin() && isValidId(postId) && isValidId(commentId);
       }

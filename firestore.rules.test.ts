@@ -74,6 +74,7 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   assert.ok(rules.includes('isUserDocAdmin()'));
   assert.ok(!rules.includes('sfq433@gmail.com'));
   assert.ok(rules.includes('zsham433@gmail.com'));
+  assert.ok(rules.includes('isAdmin() || parentPostPublished(postId)'));
   assert.ok(rules.includes("incoming().role == 'user'"));
   assert.ok(rules.includes('match /contactMessages/{messageId}'));
   assert.ok(rules.includes('match /newsletterSubscribers/{subscriberId}'));

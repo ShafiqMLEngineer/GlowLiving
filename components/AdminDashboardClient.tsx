@@ -34,6 +34,7 @@ import LayoutManagerPanel from '@/components/admin/LayoutManagerPanel';
 import PostPreviewModal from '@/components/admin/PostPreviewModal';
 import MenusManagerPanel from '@/components/admin/MenusManagerPanel';
 import { useFirebase } from '@/lib/firebaseProvider';
+import { getFriendlyFirestoreErrorMessage } from '@/lib/firestoreErrors';
 import {
   CLIENT_DEFAULT_LAYOUT,
   collectKnownMediaUrls,
@@ -191,6 +192,14 @@ export default function AdminDashboardClient({
   }, [toast]);
 
   const loadAdminData = useCallback(async () => {
+    if (!authReady || !isAdminUser || !user?.emailVerified) {
+      setDb((prev) => prev || seedData);
+      setSettingsDraft((prev) => prev || seedData.settings);
+      setAdsTxt((prev) => prev || initialAdsTxt);
+      setLoadingDb(false);
+      return;
+    }
+
     setLoadingDb(true);
     try {
       const remote = await fetchAdminDatabaseFromFirestore(seedData);
@@ -209,25 +218,28 @@ export default function AdminDashboardClient({
       );
     } catch (err) {
       console.error('[AdminDashboard] Failed to load Firestore database:', err);
+      setDb((prev) => prev || seedData);
+      setSettingsDraft((prev) => prev || seedData.settings);
+      setAdsTxt((prev) => prev || initialAdsTxt);
       showNotice(
-        err instanceof Error ? err.message : 'Could not load dashboard data from Firestore.',
+        getFriendlyFirestoreErrorMessage(err, 'Could not load dashboard data from Firestore.'),
         'error'
       );
     } finally {
       setLoadingDb(false);
     }
-  }, [initialAdsTxt, localMediaFiles, seedData, showNotice]);
+  }, [authReady, initialAdsTxt, isAdminUser, localMediaFiles, seedData, showNotice, user?.emailVerified]);
 
   useEffect(() => {
     if (!authReady) return;
-    if (isAdminUser) {
+    if (isAdminUser && user?.emailVerified) {
       loadAdminData();
     } else {
       setDb((prev) => prev || seedData);
       setSettingsDraft((prev) => prev || seedData.settings);
       setAdsTxt((prev) => prev || initialAdsTxt);
     }
-  }, [authReady, isAdminUser, initialAdsTxt, loadAdminData, seedData]);
+  }, [authReady, isAdminUser, initialAdsTxt, loadAdminData, seedData, user?.emailVerified]);
 
   const handleLogout = async () => {
     setDb(null);
@@ -288,6 +300,13 @@ export default function AdminDashboardClient({
 
   const handleMigrateToFirestore = async () => {
     if (migratingFirestore) return;
+    if (!isAdminUser || !user?.emailVerified) {
+      showNotice(
+        'Please sign in with verified administrator account zsham433@gmail.com before syncing seed documents.',
+        'error'
+      );
+      return;
+    }
     setMigratingFirestore(true);
     try {
       const res = await migrateJsonToFirestore(seedData, initialAdsTxt);
@@ -301,7 +320,7 @@ export default function AdminDashboardClient({
     } catch (err) {
       console.error('[AdminDashboard] Firestore sync error:', err);
       showNotice(
-        err instanceof Error ? err.message : 'Failed to sync missing seed data to Firestore.',
+        getFriendlyFirestoreErrorMessage(err, 'Failed to sync missing seed data to Firestore.'),
         'error'
       );
     } finally {
@@ -311,6 +330,13 @@ export default function AdminDashboardClient({
 
   const handleMigrateImagesToCloudinary = async () => {
     if (!db || migratingImages) return;
+    if (!isAdminUser || !user?.emailVerified) {
+      showNotice(
+        'Please sign in with verified administrator account zsham433@gmail.com before migrating media URLs.',
+        'error'
+      );
+      return;
+    }
     const localImages = localMediaFiles.filter(
       (p) => p.startsWith('/images/') || p.startsWith('/assets/aistudio/')
     );
@@ -340,7 +366,7 @@ export default function AdminDashboardClient({
     } catch (err) {
       console.error('[AdminDashboard] Cloudinary migration error:', err);
       showNotice(
-        err instanceof Error ? err.message : 'Failed to migrate images to Cloudinary.',
+        getFriendlyFirestoreErrorMessage(err, 'Failed to migrate images to Cloudinary.'),
         'error'
       );
     } finally {
@@ -422,7 +448,13 @@ export default function AdminDashboardClient({
       applyLoadedPost(freshPost || post);
     } catch (err) {
       console.error('[AdminDashboard] Failed to fetch post by ID:', post.id, err);
-      showNotice('Loaded local post copy (could not refresh latest Firestore copy).', 'error');
+      showNotice(
+        getFriendlyFirestoreErrorMessage(
+          err,
+          'Loaded local post copy (could not refresh latest Firestore copy).'
+        ),
+        'error'
+      );
       applyLoadedPost(post);
     } finally {
       setLoadingEditPostId(null);
@@ -506,7 +538,7 @@ export default function AdminDashboardClient({
       }
     } catch (err) {
       console.error('[AdminDashboard] Save post error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not save post.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not save post.'), 'error');
     } finally {
       setSavingPost(false);
     }
@@ -526,7 +558,7 @@ export default function AdminDashboardClient({
       );
     } catch (err) {
       console.error('[AdminDashboard] Toggle post status error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not update post status.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not update post status.'), 'error');
     } finally {
       setTogglingPostId(null);
     }
@@ -550,7 +582,7 @@ export default function AdminDashboardClient({
           showNotice('Article deleted from Firestore.');
         } catch (err) {
           console.error('[AdminDashboard] Delete post error:', err);
-          showNotice(err instanceof Error ? err.message : 'Failed to delete post.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to delete post.'), 'error');
         }
       },
     });
@@ -575,7 +607,7 @@ export default function AdminDashboardClient({
           showNotice('Comment removed.');
         } catch (err) {
           console.error('[AdminDashboard] Delete comment error:', err);
-          showNotice(err instanceof Error ? err.message : 'Could not remove comment.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not remove comment.'), 'error');
         }
       },
     });
@@ -597,7 +629,7 @@ export default function AdminDashboardClient({
       showNotice('Category saved to Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save category error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not save category.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not save category.'), 'error');
     } finally {
       setSavingCategory(false);
     }
@@ -617,7 +649,7 @@ export default function AdminDashboardClient({
           showNotice('Category deleted from Firestore.');
         } catch (err) {
           console.error('[AdminDashboard] Delete category error:', err);
-          showNotice(err instanceof Error ? err.message : 'Failed to delete category.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to delete category.'), 'error');
         }
       },
     });
@@ -638,7 +670,7 @@ export default function AdminDashboardClient({
       showNotice('Tag renamed across all articles.');
     } catch (err) {
       console.error('[AdminDashboard] Rename tag error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not rename tag.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not rename tag.'), 'error');
     } finally {
       setSavingTag(false);
     }
@@ -658,7 +690,7 @@ export default function AdminDashboardClient({
           showNotice(`Removed tag "${tagName}".`);
         } catch (err) {
           console.error('[AdminDashboard] Delete tag error:', err);
-          showNotice(err instanceof Error ? err.message : 'Could not remove tag.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not remove tag.'), 'error');
         }
       },
     });
@@ -675,7 +707,7 @@ export default function AdminDashboardClient({
       return { ok: true };
     } catch (err) {
       console.error('[AdminDashboard] Save banner ad error:', err);
-      const msg = err instanceof Error ? err.message : 'Could not save advertisement.';
+      const msg = getFriendlyFirestoreErrorMessage(err, 'Could not save advertisement.');
       showNotice(msg, 'error');
       return { ok: false, error: msg };
     }
@@ -690,7 +722,7 @@ export default function AdminDashboardClient({
       showNotice(enabled ? 'Advertisement enabled on frontend.' : 'Advertisement disabled.');
     } catch (err) {
       console.error('[AdminDashboard] Toggle ad error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not toggle ad status.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not toggle ad status.'), 'error');
     }
   };
 
@@ -710,7 +742,7 @@ export default function AdminDashboardClient({
           showNotice('Banner advertisement deleted.');
         } catch (err) {
           console.error('[AdminDashboard] Delete ad error:', err);
-          showNotice(err instanceof Error ? err.message : 'Failed to delete advertisement.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to delete advertisement.'), 'error');
         }
       },
     });
@@ -724,7 +756,7 @@ export default function AdminDashboardClient({
       showNotice('ads.txt saved in Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save ads.txt error:', err);
-      showNotice(err instanceof Error ? err.message : 'Failed to update ads.txt.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to update ads.txt.'), 'error');
     }
   };
 
@@ -750,7 +782,7 @@ export default function AdminDashboardClient({
     } catch (err) {
       console.error('[AdminDashboard] Save layout error:', err);
       showNotice(
-        err instanceof Error ? err.message : 'Failed to save layout configuration.',
+        getFriendlyFirestoreErrorMessage(err, 'Failed to save layout configuration.'),
         'error'
       );
     }
@@ -776,7 +808,7 @@ export default function AdminDashboardClient({
           showNotice('Layout restored to defaults.');
         } catch (err) {
           console.error('[AdminDashboard] Reset layout error:', err);
-          showNotice(err instanceof Error ? err.message : 'Could not reset layout.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not reset layout.'), 'error');
         }
       },
     });
@@ -802,7 +834,7 @@ export default function AdminDashboardClient({
       showNotice(enabled ? 'Global advertisements enabled.' : 'Global advertisements paused.');
     } catch (err) {
       console.error('[AdminDashboard] Toggle global ads error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not update ad visibility.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not update ad visibility.'), 'error');
     }
   };
 
@@ -822,7 +854,7 @@ export default function AdminDashboardClient({
       showNotice('Page saved to Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save page error:', err);
-      showNotice(err instanceof Error ? err.message : 'Could not save page.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not save page.'), 'error');
     } finally {
       setSavingPage(false);
     }
@@ -842,7 +874,7 @@ export default function AdminDashboardClient({
           showNotice('Page deleted.');
         } catch (err) {
           console.error('[AdminDashboard] Delete page error:', err);
-          showNotice(err instanceof Error ? err.message : 'Cannot delete core page.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Cannot delete core page.'), 'error');
         }
       },
     });
@@ -866,7 +898,7 @@ export default function AdminDashboardClient({
           showNotice('Contact message deleted from Firestore.');
         } catch (err) {
           console.error('[AdminDashboard] Delete contact message error:', err);
-          showNotice(err instanceof Error ? err.message : 'Failed to delete message.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to delete message.'), 'error');
         } finally {
           setDeletingMessageId(null);
         }
@@ -896,7 +928,7 @@ export default function AdminDashboardClient({
           showNotice('Subscriber deleted from Firestore.');
         } catch (err) {
           console.error('[AdminDashboard] Delete subscriber error:', err);
-          showNotice(err instanceof Error ? err.message : 'Failed to remove subscriber.', 'error');
+          showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to remove subscriber.'), 'error');
         } finally {
           setDeletingSubscriberId(null);
         }
@@ -916,7 +948,7 @@ export default function AdminDashboardClient({
       showNotice('Settings saved to Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save settings error:', err);
-      showNotice(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to save settings.'), 'error');
     } finally {
       setSavingSettings(false);
     }
@@ -1204,10 +1236,10 @@ export default function AdminDashboardClient({
                         </h2>
                         <p className="text-xs text-[#6B6266] mt-1">
                           {!isAdminUser
-                            ? 'Connect your verified Firebase admin session to sync live Firestore data, subscribers, and inbox messages.'
+                            ? 'Connect your verified Firebase admin session (zsham433@gmail.com) to sync live Firestore data, subscribers, and inbox messages.'
                             : firestoreSeeded
                               ? 'Live editorial content is synced directly with Firestore and media uploads go to Cloudinary (preset: glow_uploads).'
-                              : 'Initializing Firestore collections...'}
+                              : 'Firestore is connected — click "Fill Missing Seed Docs" to initialize missing default settings, categories, or pages (existing edits preserved).'}
                         </p>
                       </div>
                       <span
@@ -1223,7 +1255,7 @@ export default function AdminDashboardClient({
                           ? 'Firebase Auth Needed'
                           : firestoreSeeded
                             ? 'Firestore Connected'
-                            : 'Initializing'}
+                            : 'Ready to Sync'}
                       </span>
                     </div>
 
