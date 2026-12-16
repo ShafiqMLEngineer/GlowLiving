@@ -213,6 +213,26 @@ export async function readDb(): Promise<BlogDatabase> {
       newsletterSubscribers: [],
     });
   }
+  if (remote?.hasRemoteData) {
+    const localSeed = await readLocalSeedDb();
+    const cleanRemoteSettings = remote.settings
+      ? (() => {
+          const { adsTxt: _omitAdsTxt, ...rest } = remote.settings;
+          return rest;
+        })()
+      : undefined;
+    return normalizeDb({
+      settings: cleanRemoteSettings
+        ? { ...localSeed.settings, ...cleanRemoteSettings }
+        : localSeed.settings,
+      categories: remote.categories.length > 0 ? remote.categories : localSeed.categories,
+      posts: remote.posts.length > 0 ? remote.posts : localSeed.posts,
+      pages: remote.pages.length > 0 ? remote.pages : localSeed.pages,
+      bannerAds: remote.bannerAds.length > 0 ? remote.bannerAds : localSeed.bannerAds,
+      contactMessages: [],
+      newsletterSubscribers: [],
+    });
+  }
   return readLocalSeedDb();
 }
 

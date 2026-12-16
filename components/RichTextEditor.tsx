@@ -13,6 +13,7 @@ import {
   Pilcrow,
   Quote,
 } from 'lucide-react';
+import { uploadToCloudinary } from '@/lib/cloudinary';
 
 interface RichTextEditorProps {
   value: string;
@@ -37,6 +38,7 @@ export default function RichTextEditor({
   const [linkError, setLinkError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
 
   const tocCount = useMemo(() => {
     const matches = (value || '').match(/<h2\b[^>]*>[\s\S]*?<\/h2>/gi);
@@ -228,19 +230,19 @@ export default function RichTextEditor({
     emitChange(editorRef.current.innerHTML);
   };
 
-  const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !onUploadImage) return;
+  const uploadAndInsertFile = async (file: File) => {
     setUploadError(null);
     setUploading(true);
     try {
-      const uploadedUrl = await onUploadImage(file);
+      const uploadedUrl = onUploadImage
+        ? await onUploadImage(file)
+        : await uploadToCloudinary(file);
       if (!uploadedUrl) {
-        setUploadError('Image upload did not return a URL. Please verify Firebase Storage is enabled.');
+        setUploadError('Image upload did not return a Cloudinary URL. Please try again.');
         return;
       }
       if (sourceMode) {
-        const imgTag = `\n<p><img src="${uploadedUrl}" alt="${file.name.replace(/\.[^.]+$/, '')}" /></p>\n`;
+        const imgTag = `\n<p><img src="${uploadedUrl}" alt="${file.name.replace(/\.[^.]+$/, '') || 'Editorial image'}" /></p>\n`;
         emitChange(`${value || ''}${imgTag}`);
       } else {
         insertUploadedImageAtCaret(uploadedUrl, file.name);
@@ -249,7 +251,44 @@ export default function RichTextEditor({
       setUploadError(err instanceof Error ? err.message : 'Could not upload image.');
     } finally {
       setUploading(false);
-      e.target.value = '';
+    }
+  };
+
+  const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadAndInsertFile(file);
+    e.target.value = '';
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const clipboardFiles = Array.from(e.clipboardData?.files || []).filter((f) =>
+      f.type.startsWith('image/')
+    );
+    const itemFiles = Array.from(e.clipboardData?.items || [])
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+
+    const imageFile = clipboardFiles[0] || itemFiles[0];
+    if (!imageFile) return;
+
+    e.preventDefault();
+    saveSelection();
+    await uploadAndInsertFile(imageFile);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    setIsDraggingImage(false);
+    const files = Array.from(e.dataTransfer?.files || []).filter((f) =>
+      f.type.startsWith('image/')
+    );
+    if (files.length === 0) return;
+
+    e.preventDefault();
+    saveSelection();
+    for (const file of files) {
+      await uploadAndInsertFile(file);
     }
   };
 
@@ -366,35 +405,31 @@ export default function RichTextEditor({
         >
           <Link2 className="w-3.5 h-3.5" />
         </button>
-        {onUploadImage && (
-          <>
-            <button
-              type="button"
-              disabled={uploading}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                saveSelection();
-              }}
-              onClick={() => {
-                saveSelection();
-                setUploadError(null);
-                fileInputRef.current?.click();
-              }}
-              title="Upload Image to Firebase Storage /blogs/ & Insert"
-              className="px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-white cursor-pointer flex items-center gap-1 disabled:opacity-40"
-            >
-              <ImagePlus className="w-3.5 h-3.5" />
-              <span>{uploading ? 'Uploading...' : 'Image'}</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleImageFile}
-              className="hidden"
-            />
-          </>
-        )}
+        <button
+          type="button"
+          disabled={uploading}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            saveSelection();
+          }}
+          onClick={() => {
+            saveSelection();
+            setUploadError(null);
+            fileInputRef.current?.click();
+          }}
+          title="Upload Image to Cloudinary & Insert (also supports paste & drag-drop)"
+          className="px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-white cursor-pointer flex items-center gap-1 disabled:opacity-40"
+        >
+          <ImagePlus className="w-3.5 h-3.5" />
+          <span>{uploading ? 'Uploading...' : 'Image'}</span>
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleImageFile}
+          className="hidden"
+        />
 
         <div className="ml-auto flex items-center gap-2">
           <span className="text-[11px] text-[#5E6E5F] font-medium hidden sm:inline">
@@ -468,10 +503,21 @@ export default function RichTextEditor({
           contentEditable
           suppressContentEditableWarning
           onInput={(e) => emitChange(e.currentTarget.innerHTML)}
+          onPaste={handlePaste}
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+              e.preventDefault();
+              setIsDraggingImage(true);
+            }
+          }}
+          onDragLeave={() => setIsDraggingImage(false)}
+          onDrop={handleDrop}
           onKeyUp={saveSelection}
           onMouseUp={saveSelection}
           onBlur={saveSelection}
-          className="min-h-[260px] p-4 outline-none bb-prose text-sm"
+          className={`min-h-[260px] p-4 outline-none bb-prose text-sm transition-colors ${
+            isDraggingImage ? 'bg-[#FFF0F5]/70 ring-2 ring-inset ring-[#8A9A8B]' : ''
+          }`}
         />
       )}
     </div>

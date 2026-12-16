@@ -42,7 +42,8 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "slug": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-z0-9-]+$" },
         "group": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "description": { "type": "string", "maxLength": 400 }
+        "description": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 2000 }
       },
       "required": ["id", "name", "slug", "group"]
     },

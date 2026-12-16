@@ -93,6 +93,7 @@ async function runQueryRest<T>(structuredQuery: Record<string, unknown>): Promis
 
 export async function fetchPublicFirestoreState(): Promise<{
   seeded: boolean;
+  hasRemoteData: boolean;
   settings?: SiteSettings & { adsTxt?: string };
   categories: CategoryItem[];
   posts: PostItem[];
@@ -134,17 +135,26 @@ export async function fetchPublicFirestoreState(): Promise<{
       }),
     ]);
 
-    if (!settingsDoc) {
-      return null;
-    }
-
     const sortedPosts = [...posts].sort((a, b) =>
       (b.publishedAt || '').localeCompare(a.publishedAt || '')
     );
 
+    const hasRemoteData = Boolean(
+      settingsDoc ||
+        categories.length > 0 ||
+        sortedPosts.length > 0 ||
+        pages.length > 0 ||
+        bannerAds.length > 0
+    );
+
+    if (!hasRemoteData) {
+      return null;
+    }
+
     return {
-      seeded: true,
-      settings: settingsDoc,
+      seeded: Boolean(settingsDoc),
+      hasRemoteData,
+      settings: settingsDoc || undefined,
       categories,
       posts: sortedPosts,
       pages,

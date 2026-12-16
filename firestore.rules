@@ -123,14 +123,15 @@ service cloud.firestore {
 
     function isValidCategory(data, categoryId) {
       return data.keys().hasAll(['id', 'name', 'slug', 'group'])
-        && data.keys().hasOnly(['id', 'name', 'slug', 'group', 'description'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'group', 'description', 'imageUrl'])
         && data.id == categoryId
         && isValidId(data.id)
         && isReqString(data, 'name', 1, 80)
         && isReqString(data, 'slug', 1, 100)
         && data.slug.matches('^[a-z0-9-]+$')
         && isReqString(data, 'group', 1, 80)
-        && isOptString(data, 'description', 400);
+        && isOptString(data, 'description', 400)
+        && isOptString(data, 'imageUrl', 2000);
     }
 
     function isValidPost(data, postId) {
@@ -287,11 +288,11 @@ service cloud.firestore {
 
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
-      allow list: if resource.data.slug is string;
+      allow list: if true;
       allow create: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming(), categoryId);
       allow update: if isAdmin() && isValidId(categoryId)
         && isValidCategory(incoming(), categoryId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['id', 'name', 'slug', 'group', 'description']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['id', 'name', 'slug', 'group', 'description', 'imageUrl']);
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
@@ -321,7 +322,7 @@ service cloud.firestore {
 
     match /pages/{pageId} {
       allow get: if isValidId(pageId);
-      allow list: if resource.data.slug is string;
+      allow list: if true;
       allow create: if isAdmin() && isValidId(pageId) && isValidPage(incoming(), pageId);
       allow update: if isAdmin() && isValidId(pageId)
         && isValidPage(incoming(), pageId)

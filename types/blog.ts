@@ -116,6 +116,7 @@ export interface CategoryItem {
   slug: string;
   group: 'Beauty Care' | 'Home Living' | string;
   description: string;
+  imageUrl?: string;
 }
 
 export interface PostComment {

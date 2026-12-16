@@ -84,6 +84,14 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
             {matchedCat?.description && (
               <p className="text-xs sm:text-sm text-[#6B6266]">{matchedCat.description}</p>
             )}
+            {matchedCat?.imageUrl && (
+              <img
+                src={matchedCat.imageUrl}
+                alt={headingTitle}
+                referrerPolicy="no-referrer"
+                className="w-full h-44 sm:h-52 object-cover rounded-xl mt-4"
+              />
+            )}
           </div>
 
           {posts.length === 0 ? (

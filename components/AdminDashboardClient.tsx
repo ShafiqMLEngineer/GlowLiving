@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   CheckCircle2,
@@ -23,7 +22,6 @@ import {
   Save,
   Search,
   Settings,
-  ShieldCheck,
   Tag,
   Trash2,
   Upload,
@@ -35,10 +33,10 @@ import BannerAdsPanel from '@/components/admin/BannerAdsPanel';
 import LayoutManagerPanel from '@/components/admin/LayoutManagerPanel';
 import PostPreviewModal from '@/components/admin/PostPreviewModal';
 import MenusManagerPanel from '@/components/admin/MenusManagerPanel';
-import { firebaseConfig } from '@/lib/firebase';
 import { useFirebase } from '@/lib/firebaseProvider';
 import {
   CLIENT_DEFAULT_LAYOUT,
+  collectKnownMediaUrls,
   deleteBannerAdFromFirestore,
   deleteCategoryFromFirestore,
   deleteContactMessageFromFirestore,
@@ -46,12 +44,11 @@ import {
   deletePageFromFirestore,
   deletePostCommentFromFirestore,
   deletePostFromFirestore,
-  deleteStorageMediaByUrl,
   deleteTagFromFirestore,
   fetchAdminDatabaseFromFirestore,
-  listStorageMediaUrls,
+  fetchPostByIdFromFirestore,
   migrateJsonToFirestore,
-  migratePublicImagesToStorage,
+  migratePublicImagesToCloudinary,
   renameTagInFirestore,
   saveBannerAdToFirestore,
   saveCategoryToFirestore,
@@ -61,7 +58,7 @@ import {
   SubscriberRecord,
   toggleBannerAdInFirestore,
   togglePostStatusInFirestore,
-  uploadImageToFirebaseStorage,
+  uploadImageToCloudinary,
 } from '@/lib/firestoreAdminClient';
 import {
   BannerAdItem,
@@ -117,7 +114,6 @@ export default function AdminDashboardClient({
   authToken,
   onServerLogout,
 }: AdminDashboardClientProps) {
-  const router = useRouter();
   const {
     user,
     authReady,
@@ -139,7 +135,6 @@ export default function AdminDashboardClient({
   const [firestoreSeeded, setFirestoreSeeded] = useState(true);
   const [migratingFirestore, setMigratingFirestore] = useState(false);
   const [migratingImages, setMigratingImages] = useState(false);
-  const [storageBucketWarning, setStorageBucketWarning] = useState<string | null>(null);
   const [adsTxt, setAdsTxt] = useState(initialAdsTxt);
   const [mediaFiles, setMediaFiles] = useState<string[]>(localMediaFiles);
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -152,6 +147,8 @@ export default function AdminDashboardClient({
   const [postStatusFilter, setPostStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [postCategoryFilter, setPostCategoryFilter] = useState('all');
   const [editingPost, setEditingPost] = useState<Partial<PostItem> | null>(null);
+  const [loadingEditPostId, setLoadingEditPostId] = useState<string | null>(null);
+  const [uploadingPostImage, setUploadingPostImage] = useState(false);
   const [postTagsInput, setPostTagsInput] = useState('');
   const [postDirty, setPostDirty] = useState(false);
   const [savingPost, setSavingPost] = useState(false);
@@ -163,12 +160,15 @@ export default function AdminDashboardClient({
   // Category & Tag editor state
   const [editingCategory, setEditingCategory] = useState<Partial<CategoryItem> | null>(null);
   const [savingCategory, setSavingCategory] = useState(false);
+  const [uploadingCategoryImage, setUploadingCategoryImage] = useState(false);
   const [renamingTag, setRenamingTag] = useState<{ oldTag: string; newTag: string } | null>(null);
   const [savingTag, setSavingTag] = useState(false);
 
-  // Page editor state
+  // Page & Inbox editor state
   const [editingPage, setEditingPage] = useState<Partial<PageItem> | null>(null);
   const [savingPage, setSavingPage] = useState(false);
+  const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
+  const [deletingSubscriberId, setDeletingSubscriberId] = useState<string | null>(null);
 
   // Settings state
   const [settingsDraft, setSettingsDraft] = useState<SiteSettings | null>(null);
@@ -178,6 +178,7 @@ export default function AdminDashboardClient({
 
   // Media filter
   const [mediaSearch, setMediaSearch] = useState('');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
 
   const showNotice = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -192,17 +193,22 @@ export default function AdminDashboardClient({
   const loadAdminData = useCallback(async () => {
     setLoadingDb(true);
     try {
-      const [remote, storageUrls] = await Promise.all([
-        fetchAdminDatabaseFromFirestore(seedData),
-        listStorageMediaUrls(),
-      ]);
+      const remote = await fetchAdminDatabaseFromFirestore(seedData);
       setFirestoreSeeded(remote.seeded);
       setDb(remote.db);
       setSettingsDraft(remote.db.settings);
       setSubscribers(remote.subscribers);
       setAdsTxt(remote.adsTxt || initialAdsTxt);
-      setMediaFiles(Array.from(new Set([...storageUrls, ...localMediaFiles])));
+      setMediaFiles((prev) =>
+        collectKnownMediaUrls(
+          remote.db.posts,
+          remote.db.settings,
+          remote.db.categories,
+          [...prev, ...localMediaFiles]
+        )
+      );
     } catch (err) {
+      console.error('[AdminDashboard] Failed to load Firestore database:', err);
       showNotice(
         err instanceof Error ? err.message : 'Could not load dashboard data from Firestore.',
         'error'
@@ -286,13 +292,16 @@ export default function AdminDashboardClient({
     try {
       const res = await migrateJsonToFirestore(seedData, initialAdsTxt);
       await loadAdminData();
-      router.refresh();
+      const totalAdded = Object.values(res.counts).reduce((a, b) => a + b, 0);
       showNotice(
-        `Migrated ${res.counts.posts} posts, ${res.counts.categories} categories, ${res.counts.pages} pages, and ${res.counts.newsletterSubscribers} subscribers to Firestore.`
+        totalAdded > 0
+          ? `Added ${res.counts.posts} missing posts, ${res.counts.categories} categories, and ${res.counts.pages} pages to Firestore (existing edits preserved).`
+          : 'All Firestore collections are already up to date (existing edits preserved).'
       );
     } catch (err) {
+      console.error('[AdminDashboard] Firestore sync error:', err);
       showNotice(
-        err instanceof Error ? err.message : 'Failed to migrate JSON data to Firestore.',
+        err instanceof Error ? err.message : 'Failed to sync missing seed data to Firestore.',
         'error'
       );
     } finally {
@@ -300,7 +309,7 @@ export default function AdminDashboardClient({
     }
   };
 
-  const handleMigrateImagesToStorage = async () => {
+  const handleMigrateImagesToCloudinary = async () => {
     if (!db || migratingImages) return;
     const localImages = localMediaFiles.filter(
       (p) => p.startsWith('/images/') || p.startsWith('/assets/aistudio/')
@@ -310,11 +319,9 @@ export default function AdminDashboardClient({
       return;
     }
     setMigratingImages(true);
-    setStorageBucketWarning(null);
     try {
-      const res = await migratePublicImagesToStorage(localImages, db);
+      const res = await migratePublicImagesToCloudinary(localImages, db);
       if (res.error) {
-        setStorageBucketWarning(res.error);
         showNotice(res.error, 'error');
         return;
       }
@@ -327,13 +334,13 @@ export default function AdminDashboardClient({
       setSettingsDraft(res.updatedSettings);
       const uploadedUrls = Object.values(res.uploadedMap);
       setMediaFiles((prev) => Array.from(new Set([...uploadedUrls, ...prev])));
-      router.refresh();
       showNotice(
-        `Uploaded ${uploadedUrls.length} images to Firebase Storage and synced URLs in Firestore.`
+        `Uploaded ${uploadedUrls.length} images to Cloudinary and updated URLs in Firestore.`
       );
     } catch (err) {
+      console.error('[AdminDashboard] Cloudinary migration error:', err);
       showNotice(
-        err instanceof Error ? err.message : 'Failed to migrate images to Firebase Storage.',
+        err instanceof Error ? err.message : 'Failed to migrate images to Cloudinary.',
         'error'
       );
     } finally {
@@ -343,21 +350,18 @@ export default function AdminDashboardClient({
 
   const uploadFile = async (file: File): Promise<string | null> => {
     try {
-      const result = await uploadImageToFirebaseStorage(file, 'blogs');
+      const result = await uploadImageToCloudinary(file);
       if (!result.ok) {
-        if (result.bucketNotReady) {
-          setStorageBucketWarning(result.error);
-        }
         showNotice(result.error, 'error');
         return null;
       }
-      setStorageBucketWarning(null);
       setMediaFiles((prev) => Array.from(new Set([result.url, ...prev])));
-      showNotice('Image uploaded to Firebase Storage (/blogs/)!');
+      showNotice('Image uploaded to Cloudinary!');
       return result.url;
     } catch (err) {
+      console.error('[AdminDashboard] Upload error:', err);
       showNotice(
-        err instanceof Error ? err.message : 'Network error while uploading image.',
+        err instanceof Error ? err.message : 'Network error while uploading image to Cloudinary.',
         'error'
       );
       return null;
@@ -399,6 +403,32 @@ export default function AdminDashboardClient({
     proceed();
   };
 
+  const handleEditExistingPost = async (post: PostItem) => {
+    if (loadingEditPostId) return;
+    const applyLoadedPost = (loaded: PostItem) => {
+      openPostForEditing(
+        {
+          ...loaded,
+          id: loaded.id || post.id,
+          status: loaded.status || 'published',
+        },
+        (loaded.tags || []).join(', ')
+      );
+    };
+
+    setLoadingEditPostId(post.id);
+    try {
+      const freshPost = await fetchPostByIdFromFirestore(post.id);
+      applyLoadedPost(freshPost || post);
+    } catch (err) {
+      console.error('[AdminDashboard] Failed to fetch post by ID:', post.id, err);
+      showNotice('Loaded local post copy (could not refresh latest Firestore copy).', 'error');
+      applyLoadedPost(post);
+    } finally {
+      setLoadingEditPostId(null);
+    }
+  };
+
   const savePost = async (e: React.FormEvent, overrideStatus?: PostStatus) => {
     e.preventDefault();
     if (!editingPost || !db || !settingsDraft || savingPost) return;
@@ -426,13 +456,13 @@ export default function AdminDashboardClient({
       status: overrideStatus || editingPost.status || 'published',
     };
 
+    const wasEdit = Boolean(editingPost.id);
     setSavingPost(true);
     try {
       const result = await savePostToFirestore(payload, db.posts, db.categories, settingsDraft);
       setDb({ ...db, posts: result.posts });
       setEditingPost(null);
       setPostDirty(false);
-      router.refresh();
 
       if (result.post.status === 'published' && notifySubscribersOnPublish) {
         const freshToken = (await user?.getIdToken()) || authToken;
@@ -466,11 +496,16 @@ export default function AdminDashboardClient({
       } else {
         showNotice(
           payload.status === 'draft'
-            ? 'Post saved as Draft in Firestore.'
-            : 'Post saved to Firestore and published!'
+            ? wasEdit
+              ? 'Article changes saved as Draft in Firestore.'
+              : 'Post saved as Draft in Firestore.'
+            : wasEdit
+              ? 'Article updated and published in Firestore!'
+              : 'New post published to Firestore!'
         );
       }
     } catch (err) {
+      console.error('[AdminDashboard] Save post error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not save post.', 'error');
     } finally {
       setSavingPost(false);
@@ -484,13 +519,13 @@ export default function AdminDashboardClient({
     try {
       const nextPosts = await togglePostStatusInFirestore(post, db.posts);
       setDb({ ...db, posts: nextPosts });
-      router.refresh();
       showNotice(
         nextStatus === 'published'
           ? `"${post.title}" is now Published.`
           : `"${post.title}" moved to Drafts.`
       );
     } catch (err) {
+      console.error('[AdminDashboard] Toggle post status error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not update post status.', 'error');
     } finally {
       setTogglingPostId(null);
@@ -512,9 +547,9 @@ export default function AdminDashboardClient({
             setEditingPost(null);
             setPostDirty(false);
           }
-          router.refresh();
           showNotice('Article deleted from Firestore.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete post error:', err);
           showNotice(err instanceof Error ? err.message : 'Failed to delete post.', 'error');
         }
       },
@@ -537,9 +572,9 @@ export default function AdminDashboardClient({
           if (editingPost?.id === postId) {
             setEditingPost(res.post);
           }
-          router.refresh();
           showNotice('Comment removed.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete comment error:', err);
           showNotice(err instanceof Error ? err.message : 'Could not remove comment.', 'error');
         }
       },
@@ -559,9 +594,9 @@ export default function AdminDashboardClient({
       const res = await saveCategoryToFirestore(editingCategory, db.categories, db.posts);
       setDb({ ...db, categories: res.categories, posts: res.posts });
       setEditingCategory(null);
-      router.refresh();
       showNotice('Category saved to Firestore!');
     } catch (err) {
+      console.error('[AdminDashboard] Save category error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not save category.', 'error');
     } finally {
       setSavingCategory(false);
@@ -579,9 +614,9 @@ export default function AdminDashboardClient({
         try {
           const nextCategories = await deleteCategoryFromFirestore(cat.id, db.categories);
           setDb({ ...db, categories: nextCategories });
-          router.refresh();
           showNotice('Category deleted from Firestore.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete category error:', err);
           showNotice(err instanceof Error ? err.message : 'Failed to delete category.', 'error');
         }
       },
@@ -600,9 +635,9 @@ export default function AdminDashboardClient({
       const nextPosts = await renameTagInFirestore(renamingTag.oldTag, renamingTag.newTag, db.posts);
       setDb({ ...db, posts: nextPosts });
       setRenamingTag(null);
-      router.refresh();
       showNotice('Tag renamed across all articles.');
     } catch (err) {
+      console.error('[AdminDashboard] Rename tag error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not rename tag.', 'error');
     } finally {
       setSavingTag(false);
@@ -620,9 +655,9 @@ export default function AdminDashboardClient({
         try {
           const nextPosts = await deleteTagFromFirestore(tagName, db.posts);
           setDb({ ...db, posts: nextPosts });
-          router.refresh();
           showNotice(`Removed tag "${tagName}".`);
         } catch (err) {
+          console.error('[AdminDashboard] Delete tag error:', err);
           showNotice(err instanceof Error ? err.message : 'Could not remove tag.', 'error');
         }
       },
@@ -636,10 +671,10 @@ export default function AdminDashboardClient({
       const res = await saveBannerAdToFirestore(ad, db.bannerAds || [], settingsDraft);
       setDb({ ...db, bannerAds: res.bannerAds, settings: res.settings });
       setSettingsDraft(res.settings);
-      router.refresh();
       showNotice('Banner advertisement saved to Firestore!');
       return { ok: true };
     } catch (err) {
+      console.error('[AdminDashboard] Save banner ad error:', err);
       const msg = err instanceof Error ? err.message : 'Could not save advertisement.';
       showNotice(msg, 'error');
       return { ok: false, error: msg };
@@ -652,9 +687,9 @@ export default function AdminDashboardClient({
       const res = await toggleBannerAdInFirestore(id, enabled, db.bannerAds || [], settingsDraft);
       setDb({ ...db, bannerAds: res.bannerAds, settings: res.settings });
       setSettingsDraft(res.settings);
-      router.refresh();
       showNotice(enabled ? 'Advertisement enabled on frontend.' : 'Advertisement disabled.');
     } catch (err) {
+      console.error('[AdminDashboard] Toggle ad error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not toggle ad status.', 'error');
     }
   };
@@ -672,9 +707,9 @@ export default function AdminDashboardClient({
           const res = await deleteBannerAdFromFirestore(id, db.bannerAds || [], settingsDraft);
           setDb({ ...db, bannerAds: res.bannerAds, settings: res.settings });
           setSettingsDraft(res.settings);
-          router.refresh();
           showNotice('Banner advertisement deleted.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete ad error:', err);
           showNotice(err instanceof Error ? err.message : 'Failed to delete advertisement.', 'error');
         }
       },
@@ -686,9 +721,9 @@ export default function AdminDashboardClient({
     try {
       await saveSettingsToFirestore(settingsDraft, content);
       setAdsTxt(content);
-      router.refresh();
       showNotice('ads.txt saved in Firestore!');
     } catch (err) {
+      console.error('[AdminDashboard] Save ads.txt error:', err);
       showNotice(err instanceof Error ? err.message : 'Failed to update ads.txt.', 'error');
     }
   };
@@ -711,9 +746,9 @@ export default function AdminDashboardClient({
       const saved = await saveSettingsToFirestore(nextSettings, adsTxt);
       setSettingsDraft(saved);
       setDb({ ...db, settings: saved });
-      router.refresh();
       showNotice('Website layout & design saved to Firestore!');
     } catch (err) {
+      console.error('[AdminDashboard] Save layout error:', err);
       showNotice(
         err instanceof Error ? err.message : 'Failed to save layout configuration.',
         'error'
@@ -738,9 +773,9 @@ export default function AdminDashboardClient({
           const saved = await saveSettingsToFirestore(resetSettings, adsTxt);
           setDb({ ...db, settings: saved });
           setSettingsDraft(saved);
-          router.refresh();
           showNotice('Layout restored to defaults.');
         } catch (err) {
+          console.error('[AdminDashboard] Reset layout error:', err);
           showNotice(err instanceof Error ? err.message : 'Could not reset layout.', 'error');
         }
       },
@@ -764,9 +799,9 @@ export default function AdminDashboardClient({
       const saved = await saveSettingsToFirestore(nextSettings, adsTxt);
       setDb({ ...db, settings: saved });
       setSettingsDraft(saved);
-      router.refresh();
       showNotice(enabled ? 'Global advertisements enabled.' : 'Global advertisements paused.');
     } catch (err) {
+      console.error('[AdminDashboard] Toggle global ads error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not update ad visibility.', 'error');
     }
   };
@@ -784,9 +819,9 @@ export default function AdminDashboardClient({
       const nextPages = await savePageToFirestore(editingPage, db.pages, settingsDraft);
       setDb({ ...db, pages: nextPages });
       setEditingPage(null);
-      router.refresh();
       showNotice('Page saved to Firestore!');
     } catch (err) {
+      console.error('[AdminDashboard] Save page error:', err);
       showNotice(err instanceof Error ? err.message : 'Could not save page.', 'error');
     } finally {
       setSavingPage(false);
@@ -804,9 +839,9 @@ export default function AdminDashboardClient({
         try {
           const nextPages = await deletePageFromFirestore(pg, db.pages);
           setDb({ ...db, pages: nextPages });
-          router.refresh();
           showNotice('Page deleted.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete page error:', err);
           showNotice(err instanceof Error ? err.message : 'Cannot delete core page.', 'error');
         }
       },
@@ -821,38 +856,49 @@ export default function AdminDashboardClient({
       confirmLabel: 'Delete Message',
       destructive: true,
       action: async () => {
+        setDeletingMessageId(id);
         try {
           const nextMessages = await deleteContactMessageFromFirestore(
             id,
             db.contactMessages || []
           );
           setDb({ ...db, contactMessages: nextMessages });
-          showNotice('Contact message deleted.');
+          showNotice('Contact message deleted from Firestore.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete contact message error:', err);
           showNotice(err instanceof Error ? err.message : 'Failed to delete message.', 'error');
+        } finally {
+          setDeletingMessageId(null);
         }
       },
     });
   };
 
-  const requestRemoveSubscriber = (email: string) => {
+  const requestRemoveSubscriber = (subscriber: SubscriberRecord) => {
     if (!db) return;
     setConfirmState({
       title: 'Remove Newsletter Subscriber?',
-      description: `Remove ${email} from the Firestore subscriber list?`,
+      description: `Remove ${subscriber.email} from the Firestore subscriber list?`,
       confirmLabel: 'Remove Subscriber',
       destructive: true,
       action: async () => {
+        setDeletingSubscriberId(subscriber.id);
         try {
-          const nextSubscribers = await deleteNewsletterSubscriberFromFirestore(email, subscribers);
+          const nextSubscribers = await deleteNewsletterSubscriberFromFirestore(
+            subscriber.id,
+            subscribers
+          );
           setSubscribers(nextSubscribers);
           setDb({
             ...db,
             newsletterSubscribers: nextSubscribers.map((s) => s.email),
           });
-          showNotice('Subscriber removed.');
+          showNotice('Subscriber deleted from Firestore.');
         } catch (err) {
+          console.error('[AdminDashboard] Delete subscriber error:', err);
           showNotice(err instanceof Error ? err.message : 'Failed to remove subscriber.', 'error');
+        } finally {
+          setDeletingSubscriberId(null);
         }
       },
     });
@@ -867,31 +913,13 @@ export default function AdminDashboardClient({
       const saved = await saveSettingsToFirestore(merged, adsTxt);
       setSettingsDraft(saved);
       setDb({ ...db, settings: saved });
-      router.refresh();
       showNotice('Settings saved to Firestore!');
     } catch (err) {
+      console.error('[AdminDashboard] Save settings error:', err);
       showNotice(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
     } finally {
       setSavingSettings(false);
     }
-  };
-
-  const requestDeleteMedia = (url: string) => {
-    setConfirmState({
-      title: 'Delete Uploaded Image?',
-      description: `Delete this image from Firebase Storage? Any post referencing this URL will lose its image.`,
-      confirmLabel: 'Delete Image',
-      destructive: true,
-      action: async () => {
-        const deleted = await deleteStorageMediaByUrl(url);
-        if (!deleted) {
-          showNotice('Could not delete image from Firebase Storage.', 'error');
-          return;
-        }
-        setMediaFiles((prev) => prev.filter((item) => item !== url));
-        showNotice('Deleted image from Firebase Storage.');
-      },
-    });
   };
 
   // --- COMPUTED METRICS & FILTERS ---
@@ -1166,20 +1194,20 @@ export default function AdminDashboardClient({
                     ))}
                   </div>
 
-                  {/* Firebase Firestore & Storage Sync Panel */}
+                  {/* Firebase Firestore & Cloudinary Sync Panel */}
                   <div className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
                         <h2 className="font-display text-lg font-semibold flex items-center gap-2">
                           <Database className="w-4 h-4 text-[#5E6E5F]" />
-                          <span>Firebase Firestore &amp; Storage Sync</span>
+                          <span>Firebase Firestore &amp; Cloudinary Sync</span>
                         </h2>
                         <p className="text-xs text-[#6B6266] mt-1">
                           {!isAdminUser
-                            ? 'Connect your verified Firebase admin session above to sync live Firestore data, subscribers, inbox messages, and Storage media.'
+                            ? 'Connect your verified Firebase admin session to sync live Firestore data, subscribers, and inbox messages.'
                             : firestoreSeeded
-                              ? 'Live editorial content is connected to Firestore. You can re-sync JSON seed data or upload /images/ assets to Firebase Storage anytime.'
-                              : 'Firestore collections are not initialized yet (showing local db.json fallback). Run initial migration once to populate Firestore.'}
+                              ? 'Live editorial content is synced directly with Firestore and media uploads go to Cloudinary (preset: glow_uploads).'
+                              : 'Initializing Firestore collections...'}
                         </p>
                       </div>
                       <span
@@ -1195,25 +1223,9 @@ export default function AdminDashboardClient({
                           ? 'Firebase Auth Needed'
                           : firestoreSeeded
                             ? 'Firestore Connected'
-                            : 'Migration Needed'}
+                            : 'Initializing'}
                       </span>
                     </div>
-
-                    {storageBucketWarning && (
-                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                        <div className="font-semibold">Firebase Storage Setup Required</div>
-                        <p>{storageBucketWarning}</p>
-                        <a
-                          href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 underline font-medium"
-                        >
-                          <span>Open Firebase Storage Console</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </div>
-                    )}
 
                     <div className="flex flex-wrap gap-3">
                       <button
@@ -1225,23 +1237,21 @@ export default function AdminDashboardClient({
                         <Database className="w-3.5 h-3.5" />
                         <span>
                           {migratingFirestore
-                            ? 'Migrating to Firestore...'
-                            : firestoreSeeded
-                              ? 'Re-sync JSON Seed to Firestore'
-                              : 'Migrate JSON Data to Firestore'}
+                            ? 'Syncing Missing Docs...'
+                            : 'Fill Missing Seed Docs'}
                         </span>
                       </button>
                       <button
                         type="button"
-                        onClick={handleMigrateImagesToStorage}
+                        onClick={handleMigrateImagesToCloudinary}
                         disabled={migratingImages}
                         className="px-4 py-2 rounded-xl bg-[#FFF0F5] border border-[#2B2B2B]/15 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#FCE4EC] disabled:opacity-50"
                       >
                         <HardDriveUpload className="w-3.5 h-3.5" />
                         <span>
                           {migratingImages
-                            ? 'Uploading /images/...'
-                            : 'Migrate /images/ to Firebase Storage'}
+                            ? 'Uploading to Cloudinary...'
+                            : 'Migrate /images/ to Cloudinary'}
                         </span>
                       </button>
                     </div>
@@ -1569,18 +1579,25 @@ export default function AdminDashboardClient({
                             {showMediaPickerForPost ? 'Hide Library' : 'Choose from Library'}
                           </button>
                           <label className="px-4 py-2 rounded-xl bg-[#FFF0F5] border border-[#2B2B2B]/15 text-xs font-medium cursor-pointer hover:bg-[#FCE4EC]">
-                            Upload Image
+                            {uploadingPostImage ? 'Uploading...' : 'Upload Image'}
                             <input
                               type="file"
                               accept="image/*"
+                              disabled={uploadingPostImage}
                               className="hidden"
                               onChange={async (e) => {
                                 const f = e.target.files?.[0];
                                 if (!f) return;
-                                const url = await uploadFile(f);
-                                if (url) {
-                                  setPostDirty(true);
-                                  setEditingPost({ ...editingPost, imageUrl: url });
+                                setUploadingPostImage(true);
+                                try {
+                                  const url = await uploadFile(f);
+                                  if (url) {
+                                    setPostDirty(true);
+                                    setEditingPost({ ...editingPost, imageUrl: url });
+                                  }
+                                } finally {
+                                  setUploadingPostImage(false);
+                                  e.target.value = '';
                                 }
                               }}
                             />
@@ -1859,15 +1876,11 @@ export default function AdminDashboardClient({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    openPostForEditing(
-                                      { ...post, status: post.status || 'published' },
-                                      (post.tags || []).join(', ')
-                                    )
-                                  }
-                                  className="px-3 py-1.5 rounded-lg bg-[#FFF0F5] text-xs font-medium cursor-pointer hover:bg-[#FCE4EC]"
+                                  disabled={loadingEditPostId === post.id}
+                                  onClick={() => handleEditExistingPost(post)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#FFF0F5] text-xs font-medium cursor-pointer hover:bg-[#FCE4EC] disabled:opacity-50"
                                 >
-                                  Edit
+                                  {loadingEditPostId === post.id ? 'Loading...' : 'Edit'}
                                 </button>
                                 <button
                                   type="button"
@@ -1905,6 +1918,7 @@ export default function AdminDashboardClient({
                           slug: '',
                           group: 'Beauty Care',
                           description: '',
+                          imageUrl: '',
                         })
                       }
                       className="px-4 py-2 rounded-xl bg-[#8A9A8B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
@@ -1973,6 +1987,57 @@ export default function AdminDashboardClient({
                           className="w-full px-3.5 py-2 rounded-xl border border-[#2B2B2B]/15 text-sm"
                         />
                       </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">
+                          Category Cover Image (Cloudinary)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {editingCategory.imageUrl && (
+                            <img
+                              src={editingCategory.imageUrl}
+                              alt={editingCategory.name || 'Category'}
+                              className="w-10 h-10 rounded-lg object-cover border border-[#2B2B2B]/10 shrink-0"
+                            />
+                          )}
+                          <input
+                            type="text"
+                            value={editingCategory.imageUrl || ''}
+                            onChange={(e) =>
+                              setEditingCategory({
+                                ...editingCategory,
+                                imageUrl: e.target.value,
+                              })
+                            }
+                            placeholder="Optional Cloudinary image URL..."
+                            className="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border border-[#2B2B2B]/15 text-sm"
+                          />
+                          <label className="px-3.5 py-2 rounded-xl bg-[#FFF0F5] border border-[#2B2B2B]/15 text-xs font-medium cursor-pointer hover:bg-[#FCE4EC]">
+                            {uploadingCategoryImage ? 'Uploading...' : 'Upload Image'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={uploadingCategoryImage}
+                              className="hidden"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                setUploadingCategoryImage(true);
+                                try {
+                                  const url = await uploadFile(f);
+                                  if (url) {
+                                    setEditingCategory((prev) =>
+                                      prev ? { ...prev, imageUrl: url } : prev
+                                    );
+                                  }
+                                } finally {
+                                  setUploadingCategoryImage(false);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
                       <div className="flex gap-3">
                         <button
                           type="submit"
@@ -2002,15 +2067,24 @@ export default function AdminDashboardClient({
                         const count = db.posts.filter((p) => p.categorySlug === cat.slug).length;
                         return (
                           <div key={cat.id} className="p-4 flex items-center justify-between gap-4">
-                            <div>
-                              <div className="text-sm font-semibold">
-                                {cat.name}{' '}
-                                <span className="text-xs font-normal text-[#8A9A8B]">
-                                  · {cat.group} ·{' '}
-                                  <span className="tabular-nums">{count} posts</span>
-                                </span>
+                            <div className="flex items-center gap-3 min-w-0">
+                              {cat.imageUrl && (
+                                <img
+                                  src={cat.imageUrl}
+                                  alt={cat.name}
+                                  className="w-10 h-10 rounded-lg object-cover border border-[#2B2B2B]/10 shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold">
+                                  {cat.name}{' '}
+                                  <span className="text-xs font-normal text-[#8A9A8B]">
+                                    · {cat.group} ·{' '}
+                                    <span className="tabular-nums">{count} posts</span>
+                                  </span>
+                                </div>
+                                <div className="text-xs text-[#6B6266]">{cat.description}</div>
                               </div>
-                              <div className="text-xs text-[#6B6266]">{cat.description}</div>
                             </div>
                             <div className="flex items-center gap-2">
                               <button
@@ -2381,9 +2455,10 @@ export default function AdminDashboardClient({
                             </div>
                             <button
                               type="button"
+                              disabled={deletingMessageId === m.id}
                               onClick={() => requestDeleteMessage(m.id)}
                               aria-label={`Delete message from ${m.name}`}
-                              className="p-1.5 rounded-lg text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0"
+                              className="p-1.5 rounded-lg text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0 disabled:opacity-40"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -2397,13 +2472,15 @@ export default function AdminDashboardClient({
                   <div className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <h3 className="font-display text-lg font-semibold">
-                        Newsletter Subscribers ({db.newsletterSubscribers?.length || 0})
+                        Newsletter Subscribers ({subscribers.length})
                       </h3>
-                      {(db.newsletterSubscribers?.length || 0) > 0 && (
+                      {subscribers.length > 0 && (
                         <button
                           type="button"
                           onClick={() => {
-                            navigator.clipboard?.writeText(db.newsletterSubscribers.join(', '));
+                            navigator.clipboard?.writeText(
+                              subscribers.map((s) => s.email).join(', ')
+                            );
                             showNotice('Copied subscriber emails to clipboard.');
                           }}
                           className="px-3 py-1.5 rounded-lg bg-[#FFF0F5] text-xs font-medium cursor-pointer hover:bg-[#FCE4EC]"
@@ -2412,21 +2489,22 @@ export default function AdminDashboardClient({
                         </button>
                       )}
                     </div>
-                    {!db.newsletterSubscribers || db.newsletterSubscribers.length === 0 ? (
+                    {subscribers.length === 0 ? (
                       <p className="text-xs text-[#6B6266]">No newsletter subscribers yet.</p>
                     ) : (
                       <div className="divide-y divide-[#2B2B2B]/10 border border-[#2B2B2B]/10 rounded-xl">
-                        {db.newsletterSubscribers.map((email) => (
+                        {subscribers.map((sub) => (
                           <div
-                            key={email}
+                            key={sub.id}
                             className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
                           >
-                            <span>{email}</span>
+                            <span>{sub.email}</span>
                             <button
                               type="button"
-                              onClick={() => requestRemoveSubscriber(email)}
-                              aria-label={`Remove ${email}`}
-                              className="p-1 rounded-lg text-rose-700 hover:bg-rose-50 cursor-pointer"
+                              disabled={deletingSubscriberId === sub.id}
+                              onClick={() => requestRemoveSubscriber(sub)}
+                              aria-label={`Remove ${sub.email}`}
+                              className="p-1 rounded-lg text-rose-700 hover:bg-rose-50 cursor-pointer disabled:opacity-40"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -3100,10 +3178,9 @@ export default function AdminDashboardClient({
                 <div className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
-                      <h2 className="font-display text-xl font-semibold">Media Library</h2>
+                      <h2 className="font-display text-xl font-semibold">Media Library (Cloudinary)</h2>
                       <p className="text-xs text-[#6B6266]">
-                        Upload images directly to Firebase Storage, copy URLs, or migrate local
-                        /images/ assets.
+                        Upload images directly to Cloudinary (preset: glow_uploads), copy HTTPS URLs, or migrate local /images/ assets.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2.5">
@@ -3116,47 +3193,38 @@ export default function AdminDashboardClient({
                       />
                       <button
                         type="button"
-                        onClick={handleMigrateImagesToStorage}
+                        onClick={handleMigrateImagesToCloudinary}
                         disabled={migratingImages}
                         className="px-3.5 py-2 rounded-xl bg-[#FFF0F5] border border-[#2B2B2B]/15 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 hover:bg-[#FCE4EC] disabled:opacity-50"
                       >
                         <HardDriveUpload className="w-3.5 h-3.5" />
                         <span>
-                          {migratingImages ? 'Migrating...' : 'Migrate /images/ to Storage'}
+                          {migratingImages ? 'Migrating...' : 'Migrate /images/ to Cloudinary'}
                         </span>
                       </button>
                       <label className="px-4 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-2 hover:bg-[#8A9A8B]">
                         <Upload className="w-3.5 h-3.5" />
-                        <span>Upload Image</span>
+                        <span>{uploadingMedia ? 'Uploading...' : 'Upload Image'}</span>
                         <input
                           type="file"
                           accept="image/*,.ico"
+                          disabled={uploadingMedia}
                           className="hidden"
                           onChange={async (e) => {
                             const f = e.target.files?.[0];
-                            if (f) await uploadFile(f);
-                            e.target.value = '';
+                            if (!f) return;
+                            setUploadingMedia(true);
+                            try {
+                              await uploadFile(f);
+                            } finally {
+                              setUploadingMedia(false);
+                              e.target.value = '';
+                            }
                           }}
                         />
                       </label>
                     </div>
                   </div>
-
-                  {storageBucketWarning && (
-                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                      <div className="font-semibold">Firebase Storage Setup Required</div>
-                      <p>{storageBucketWarning}</p>
-                      <a
-                        href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 underline font-medium"
-                      >
-                        <span>Open Firebase Storage Console</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  )}
 
                   {filteredMedia.length === 0 ? (
                     <div className="p-8 text-center text-xs text-[#6B6266]">
@@ -3164,44 +3232,31 @@ export default function AdminDashboardClient({
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                      {filteredMedia.map((url) => {
-                        const isStorageUrl = url.startsWith('https://firebasestorage.googleapis.com/');
-                        return (
-                          <div
-                            key={url}
-                            className="rounded-xl overflow-hidden border border-[#2B2B2B]/10 bg-white flex flex-col"
-                          >
-                            <img
-                              src={url}
-                              alt={url}
-                              className="w-full h-32 object-cover bg-[#FFF0F5]"
-                            />
-                            <div className="p-2.5 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(url);
-                                  showNotice('Copied image URL to clipboard.');
-                                }}
-                                title="Click to copy image URL"
-                                className="text-[11px] font-mono truncate text-[#6B6266] hover:text-[#2B2B2B] cursor-pointer text-left flex-1"
-                              >
-                                {url}
-                              </button>
-                              {isStorageUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => requestDeleteMedia(url)}
-                                  aria-label={`Delete ${url}`}
-                                  className="p-1 rounded text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
+                      {filteredMedia.map((url) => (
+                        <div
+                          key={url}
+                          className="rounded-xl overflow-hidden border border-[#2B2B2B]/10 bg-white flex flex-col"
+                        >
+                          <img
+                            src={url}
+                            alt={url}
+                            className="w-full h-32 object-cover bg-[#FFF0F5]"
+                          />
+                          <div className="p-2.5 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(url);
+                                showNotice('Copied image URL to clipboard.');
+                              }}
+                              title="Click to copy image URL"
+                              className="text-[11px] font-mono truncate text-[#6B6266] hover:text-[#2B2B2B] cursor-pointer text-left flex-1"
+                            >
+                              {url}
+                            </button>
                           </div>
-                        );
-                      })}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

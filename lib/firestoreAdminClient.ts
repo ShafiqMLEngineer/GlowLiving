@@ -11,22 +11,18 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import {
-  deleteObject,
-  getDownloadURL,
-  listAll,
-  ref,
-  uploadBytes,
-} from 'firebase/storage';
-import { db as firestoreDb, firebaseConfig, storage } from '@/lib/firebase';
+import { uploadToCloudinary } from '@/lib/cloudinary';
+import { db as firestoreDb } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
 import { validateAndProcessAdCode } from '@/lib/adSanitizer';
 import {
   CORE_PAGE_SLUGS,
   emailToSubscriberDocId,
+  isValidFirestoreId,
   normalizeTagList,
   SCHEMA_LIMITS,
   slugifyText,
@@ -51,6 +47,8 @@ export interface SubscriberRecord {
   email: string;
   subscribedAt?: unknown;
 }
+
+const DEFAULT_ADS_TXT = 'google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n';
 
 const DEFAULT_HOMEPAGE_ORDER: HomepageSectionId[] = [
   'homepageBanners',
@@ -166,13 +164,176 @@ function cleanPostForFirestore(post: PostItem): Record<string, unknown> {
   };
 }
 
-export async function checkFirestoreSeeded(): Promise<boolean> {
-  try {
-    const snap = await getDoc(doc(firestoreDb, 'settings', 'site'));
-    return snap.exists();
-  } catch {
-    return false;
+function cleanCategoryForFirestore(cat: CategoryItem): Record<string, unknown> {
+  return {
+    id: cat.id,
+    name: cat.name.slice(0, 80),
+    slug: slugifyText(cat.slug || cat.name).slice(0, 100),
+    group: cat.group.slice(0, 80),
+    description: (cat.description || '').slice(0, 400),
+    imageUrl: (cat.imageUrl || '').trim().slice(0, SCHEMA_LIMITS.urlMax),
+  };
+}
+
+function cleanPageForFirestore(page: PageItem): Record<string, unknown> {
+  return {
+    id: page.id,
+    slug: slugifyText(page.slug || page.title).slice(0, 120),
+    title: page.title.slice(0, 160),
+    subtitle: (page.subtitle || '').slice(0, 400),
+    content: (page.content || '<p></p>').slice(0, SCHEMA_LIMITS.contentMax),
+    seoTitle: (page.seoTitle || '').slice(0, 240),
+    seoDescription: (page.seoDescription || '').slice(0, 500),
+    showInNav: Boolean(page.showInNav),
+    showInFooter: Boolean(page.showInFooter),
+    updatedAt: (page.updatedAt || new Date().toISOString().slice(0, 10)).slice(0, 40),
+  };
+}
+
+export function collectKnownMediaUrls(
+  posts: PostItem[],
+  settings?: SiteSettings | null,
+  categories?: CategoryItem[],
+  extraUrls: string[] = []
+): string[] {
+  const urls = new Set<string>(extraUrls.filter(Boolean));
+  if (settings) {
+    if (settings.logoUrl) urls.add(settings.logoUrl);
+    if (settings.faviconUrl && settings.faviconUrl !== '/favicon.svg') urls.add(settings.faviconUrl);
+    if (settings.authorAvatar) urls.add(settings.authorAvatar);
+    if (settings.banner1?.imageUrl) urls.add(settings.banner1.imageUrl);
+    if (settings.banner2?.imageUrl) urls.add(settings.banner2.imageUrl);
   }
+  for (const cat of categories || []) {
+    if (cat.imageUrl) urls.add(cat.imageUrl);
+  }
+  for (const post of posts) {
+    if (post.imageUrl) urls.add(post.imageUrl);
+    const imgRegex = /<img[^>]+src=["']([^"']+)["']/gi;
+    let m: RegExpExecArray | null;
+    while ((m = imgRegex.exec(post.content || '')) !== null) {
+      if (m[1]) urls.add(m[1]);
+    }
+  }
+  return Array.from(urls);
+}
+
+/**
+ * Seeds only missing default documents into Firestore (never overwrites existing
+ * posts/categories/pages/settings that the administrator has already created or edited).
+ */
+async function seedMissingDefaultsToFirestore(
+  seedDb: BlogDatabase,
+  adsTxt: string,
+  existing: {
+    hasSettings: boolean;
+    categoryIds: Set<string>;
+    postIds: Set<string>;
+    pageIds: Set<string>;
+    adIds: Set<string>;
+    subscriberIds: Set<string>;
+    messageIds: Set<string>;
+  }
+): Promise<Record<string, number>> {
+  const batch = writeBatch(firestoreDb);
+  const counts = {
+    settings: 0,
+    categories: 0,
+    posts: 0,
+    pages: 0,
+    bannerAds: 0,
+    contactMessages: 0,
+    newsletterSubscribers: 0,
+  };
+
+  if (!existing.hasSettings) {
+    batch.set(
+      doc(firestoreDb, 'settings', 'site'),
+      cleanSettingsForFirestore(seedDb.settings, adsTxt)
+    );
+    counts.settings = 1;
+  }
+
+  for (const cat of seedDb.categories || []) {
+    if (existing.categoryIds.has(cat.id)) continue;
+    batch.set(doc(firestoreDb, 'categories', cat.id), cleanCategoryForFirestore(cat));
+    counts.categories += 1;
+  }
+
+  for (const post of seedDb.posts || []) {
+    if (existing.postIds.has(post.id)) continue;
+    batch.set(doc(firestoreDb, 'posts', post.id), cleanPostForFirestore(post));
+    counts.posts += 1;
+    for (const c of post.comments || []) {
+      batch.set(doc(firestoreDb, 'posts', post.id, 'comments', c.id), {
+        id: c.id,
+        postId: post.id,
+        author: c.author.slice(0, 60),
+        date: c.date.slice(0, 40),
+        body: c.body.slice(0, 1000),
+        createdAt: serverTimestamp(),
+      });
+    }
+  }
+
+  for (const page of seedDb.pages || []) {
+    if (existing.pageIds.has(page.id)) continue;
+    batch.set(doc(firestoreDb, 'pages', page.id), cleanPageForFirestore(page));
+    counts.pages += 1;
+  }
+
+  for (const ad of seedDb.bannerAds || []) {
+    if (existing.adIds.has(ad.id)) continue;
+    batch.set(doc(firestoreDb, 'bannerAds', ad.id), {
+      id: ad.id,
+      name: ad.name.slice(0, 120),
+      placement: ad.placement,
+      code: ad.code.slice(0, 20000),
+      enabled: Boolean(ad.enabled),
+      updatedAt: ad.updatedAt || new Date().toISOString().slice(0, 10),
+    });
+    counts.bannerAds += 1;
+  }
+
+  // Seed legacy inbox/subscribers only on very first settings bootstrap
+  if (!existing.hasSettings) {
+    for (const msg of seedDb.contactMessages || []) {
+      if (existing.messageIds.has(msg.id)) continue;
+      batch.set(doc(firestoreDb, 'contactMessages', msg.id), {
+        id: msg.id,
+        name: msg.name.slice(0, 80),
+        email: msg.email.slice(0, 120),
+        subject: (msg.subject || 'General Inquiry').slice(0, 140),
+        message: msg.message.slice(0, 2000),
+        createdAt: serverTimestamp(),
+      });
+      counts.contactMessages += 1;
+    }
+
+    for (const email of seedDb.newsletterSubscribers || []) {
+      const cleanEmail = email.trim().toLowerCase().slice(0, 120);
+      if (!cleanEmail) continue;
+      const subId = emailToSubscriberDocId(cleanEmail);
+      if (existing.subscriberIds.has(subId)) continue;
+      batch.set(doc(firestoreDb, 'newsletterSubscribers', subId), {
+        email: cleanEmail,
+        subscribedAt: serverTimestamp(),
+      });
+      counts.newsletterSubscribers += 1;
+    }
+  }
+
+  const totalWrites = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  if (totalWrites > 0) {
+    try {
+      await batch.commit();
+      console.info('[Firestore] Seeded missing default documents (existing docs preserved):', counts);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'migration-batch');
+    }
+  }
+
+  return counts;
 }
 
 export async function fetchAdminDatabaseFromFirestore(seedFallback: BlogDatabase): Promise<{
@@ -188,22 +349,6 @@ export async function fetchAdminDatabaseFromFirestore(seedFallback: BlogDatabase
     handleFirestoreError(err, OperationType.GET, 'settings/site');
   }
 
-  if (!settingsSnap.exists()) {
-    return {
-      seeded: false,
-      db: seedFallback,
-      adsTxt: 'google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n',
-      subscribers: (seedFallback.newsletterSubscribers || []).map((email) => ({
-        id: emailToSubscriberDocId(email),
-        email,
-      })),
-    };
-  }
-
-  const rawSettings = settingsSnap.data() as SiteSettings & { adsTxt?: string };
-  const { adsTxt = 'google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n', ...settings } =
-    rawSettings;
-
   let categories: CategoryItem[] = [];
   let posts: PostItem[] = [];
   let pages: PageItem[] = [];
@@ -212,43 +357,23 @@ export async function fetchAdminDatabaseFromFirestore(seedFallback: BlogDatabase
   let subscribers: SubscriberRecord[] = [];
 
   try {
-    const catSnap = await getDocs(query(collection(firestoreDb, 'categories'), limit(100)));
-    categories = catSnap.docs.map((d) => ({ ...(d.data() as CategoryItem), id: d.id }));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'categories');
-  }
+    const [catSnap, postSnap, pageSnap, adsSnap, msgSnap, subSnap] = await Promise.all([
+      getDocs(query(collection(firestoreDb, 'categories'), limit(100))),
+      getDocs(query(collection(firestoreDb, 'posts'), limit(200))),
+      getDocs(query(collection(firestoreDb, 'pages'), limit(50))),
+      getDocs(query(collection(firestoreDb, 'bannerAds'), limit(50))),
+      getDocs(
+        query(collection(firestoreDb, 'contactMessages'), orderBy('createdAt', 'desc'), limit(100))
+      ),
+      getDocs(query(collection(firestoreDb, 'newsletterSubscribers'), limit(200))),
+    ]);
 
-  try {
-    const postSnap = await getDocs(query(collection(firestoreDb, 'posts'), limit(200)));
+    categories = catSnap.docs.map((d) => ({ ...(d.data() as CategoryItem), id: d.id }));
     posts = postSnap.docs
       .map((d) => ({ ...(d.data() as PostItem), id: d.id }))
       .sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'posts');
-  }
-
-  try {
-    const pageSnap = await getDocs(query(collection(firestoreDb, 'pages'), limit(50)));
     pages = pageSnap.docs.map((d) => ({ ...(d.data() as PageItem), id: d.id }));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'pages');
-  }
-
-  try {
-    const adsSnap = await getDocs(query(collection(firestoreDb, 'bannerAds'), limit(50)));
     bannerAds = adsSnap.docs.map((d) => ({ ...(d.data() as BannerAdItem), id: d.id }));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'bannerAds');
-  }
-
-  try {
-    const msgSnap = await getDocs(
-      query(
-        collection(firestoreDb, 'contactMessages'),
-        orderBy('createdAt', 'desc'),
-        limit(100)
-      )
-    );
     contactMessages = msgSnap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
       const rawCreated = data.createdAt as { toDate?: () => Date } | string | undefined;
@@ -267,14 +392,6 @@ export async function fetchAdminDatabaseFromFirestore(seedFallback: BlogDatabase
         createdAt,
       };
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'contactMessages');
-  }
-
-  try {
-    const subSnap = await getDocs(
-      query(collection(firestoreDb, 'newsletterSubscribers'), limit(200))
-    );
     subscribers = subSnap.docs.map((d) => {
       const data = d.data() as { email?: string; subscribedAt?: unknown };
       return {
@@ -284,8 +401,98 @@ export async function fetchAdminDatabaseFromFirestore(seedFallback: BlogDatabase
       };
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'newsletterSubscribers');
+    handleFirestoreError(err, OperationType.LIST, 'admin-collections');
   }
+
+  // If settings/site sentinel doesn't exist yet, initialize missing defaults once without
+  // overwriting any existing posts/categories/pages already stored in Firestore.
+  if (!settingsSnap.exists()) {
+    await seedMissingDefaultsToFirestore(seedFallback, DEFAULT_ADS_TXT, {
+      hasSettings: false,
+      categoryIds: new Set(categories.map((c) => c.id)),
+      postIds: new Set(posts.map((p) => p.id)),
+      pageIds: new Set(pages.map((p) => p.id)),
+      adIds: new Set(bannerAds.map((a) => a.id)),
+      subscriberIds: new Set(subscribers.map((s) => s.id)),
+      messageIds: new Set(contactMessages.map((m) => m.id)),
+    });
+
+    const [freshSettingsSnap, freshCats, freshPosts, freshPages, freshAds, freshMsgs, freshSubs] =
+      await Promise.all([
+        getDoc(doc(firestoreDb, 'settings', 'site')),
+        getDocs(query(collection(firestoreDb, 'categories'), limit(100))),
+        getDocs(query(collection(firestoreDb, 'posts'), limit(200))),
+        getDocs(query(collection(firestoreDb, 'pages'), limit(50))),
+        getDocs(query(collection(firestoreDb, 'bannerAds'), limit(50))),
+        getDocs(
+          query(collection(firestoreDb, 'contactMessages'), orderBy('createdAt', 'desc'), limit(100))
+        ),
+        getDocs(query(collection(firestoreDb, 'newsletterSubscribers'), limit(200))),
+      ]);
+
+    const rawSettings = (freshSettingsSnap.data() || seedFallback.settings) as SiteSettings & {
+      adsTxt?: string;
+    };
+    const { adsTxt = DEFAULT_ADS_TXT, ...settings } = rawSettings;
+
+    const loadedSubs = freshSubs.docs.map((d) => {
+      const data = d.data() as { email?: string; subscribedAt?: unknown };
+      return {
+        id: d.id,
+        email: String(data.email || ''),
+        subscribedAt: data.subscribedAt,
+      };
+    });
+
+    return {
+      seeded: true,
+      db: {
+        settings: {
+          ...settings,
+          layout: settings.layout || CLIENT_DEFAULT_LAYOUT,
+        },
+        categories: freshCats.docs.map((d) => ({ ...(d.data() as CategoryItem), id: d.id })),
+        posts: freshPosts.docs
+          .map((d) => ({ ...(d.data() as PostItem), id: d.id }))
+          .sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || '')),
+        pages: freshPages.docs.map((d) => ({ ...(d.data() as PageItem), id: d.id })),
+        bannerAds: freshAds.docs.map((d) => ({ ...(d.data() as BannerAdItem), id: d.id })),
+        contactMessages: freshMsgs.docs.map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const rawCreated = data.createdAt as { toDate?: () => Date } | string | undefined;
+          const createdAt =
+            typeof rawCreated === 'string'
+              ? rawCreated
+              : rawCreated && typeof rawCreated.toDate === 'function'
+                ? rawCreated.toDate().toISOString()
+                : new Date().toISOString();
+          return {
+            id: d.id,
+            name: String(data.name || ''),
+            email: String(data.email || ''),
+            subject: String(data.subject || ''),
+            message: String(data.message || ''),
+            createdAt,
+          };
+        }),
+        newsletterSubscribers: loadedSubs.map((s) => s.email),
+      },
+      adsTxt,
+      subscribers: loadedSubs,
+    };
+  }
+
+  const rawSettings = settingsSnap.data() as SiteSettings & { adsTxt?: string };
+  const { adsTxt = DEFAULT_ADS_TXT, ...settings } = rawSettings;
+
+  console.info('[Firestore] Loaded live admin database:', {
+    posts: posts.length,
+    categories: categories.length,
+    pages: pages.length,
+    bannerAds: bannerAds.length,
+    contactMessages: contactMessages.length,
+    subscribers: subscribers.length,
+  });
 
   return {
     seeded: true,
@@ -308,169 +515,45 @@ export async function fetchAdminDatabaseFromFirestore(seedFallback: BlogDatabase
 
 export async function migrateJsonToFirestore(
   seedDb: BlogDatabase,
-  adsTxt = 'google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n'
+  adsTxt = DEFAULT_ADS_TXT
 ): Promise<{ counts: Record<string, number> }> {
-  const batch = writeBatch(firestoreDb);
+  const [settingsSnap, catSnap, postSnap, pageSnap, adsSnap, msgSnap, subSnap] = await Promise.all([
+    getDoc(doc(firestoreDb, 'settings', 'site')),
+    getDocs(query(collection(firestoreDb, 'categories'), limit(100))),
+    getDocs(query(collection(firestoreDb, 'posts'), limit(200))),
+    getDocs(query(collection(firestoreDb, 'pages'), limit(50))),
+    getDocs(query(collection(firestoreDb, 'bannerAds'), limit(50))),
+    getDocs(query(collection(firestoreDb, 'contactMessages'), limit(100))),
+    getDocs(query(collection(firestoreDb, 'newsletterSubscribers'), limit(200))),
+  ]);
 
-  batch.set(
-    doc(firestoreDb, 'settings', 'site'),
-    cleanSettingsForFirestore(seedDb.settings, adsTxt)
-  );
+  const counts = await seedMissingDefaultsToFirestore(seedDb, adsTxt, {
+    hasSettings: settingsSnap.exists(),
+    categoryIds: new Set(catSnap.docs.map((d) => d.id)),
+    postIds: new Set(postSnap.docs.map((d) => d.id)),
+    pageIds: new Set(pageSnap.docs.map((d) => d.id)),
+    adIds: new Set(adsSnap.docs.map((d) => d.id)),
+    messageIds: new Set(msgSnap.docs.map((d) => d.id)),
+    subscriberIds: new Set(subSnap.docs.map((d) => d.id)),
+  });
 
-  for (const cat of seedDb.categories || []) {
-    batch.set(doc(firestoreDb, 'categories', cat.id), {
-      id: cat.id,
-      name: cat.name.slice(0, 80),
-      slug: slugifyText(cat.slug || cat.name).slice(0, 100),
-      group: cat.group.slice(0, 80),
-      description: (cat.description || '').slice(0, 400),
-    });
-  }
+  return { counts };
+}
 
-  for (const post of seedDb.posts || []) {
-    batch.set(doc(firestoreDb, 'posts', post.id), cleanPostForFirestore(post));
-    for (const c of post.comments || []) {
-      batch.set(doc(firestoreDb, 'posts', post.id, 'comments', c.id), {
-        id: c.id,
-        postId: post.id,
-        author: c.author.slice(0, 60),
-        date: c.date.slice(0, 40),
-        body: c.body.slice(0, 1000),
-        createdAt: serverTimestamp(),
-      });
-    }
-  }
-
-  for (const page of seedDb.pages || []) {
-    batch.set(doc(firestoreDb, 'pages', page.id), {
-      id: page.id,
-      slug: slugifyText(page.slug || page.title).slice(0, 120),
-      title: page.title.slice(0, 160),
-      subtitle: (page.subtitle || '').slice(0, 400),
-      content: page.content.slice(0, SCHEMA_LIMITS.contentMax),
-      seoTitle: (page.seoTitle || '').slice(0, 240),
-      seoDescription: (page.seoDescription || '').slice(0, 500),
-      showInNav: Boolean(page.showInNav),
-      showInFooter: Boolean(page.showInFooter),
-      updatedAt: page.updatedAt || new Date().toISOString().slice(0, 10),
-    });
-  }
-
-  for (const ad of seedDb.bannerAds || []) {
-    batch.set(doc(firestoreDb, 'bannerAds', ad.id), {
-      id: ad.id,
-      name: ad.name.slice(0, 120),
-      placement: ad.placement,
-      code: ad.code.slice(0, 20000),
-      enabled: Boolean(ad.enabled),
-      updatedAt: ad.updatedAt || new Date().toISOString().slice(0, 10),
-    });
-  }
-
-  for (const msg of seedDb.contactMessages || []) {
-    batch.set(doc(firestoreDb, 'contactMessages', msg.id), {
-      id: msg.id,
-      name: msg.name.slice(0, 80),
-      email: msg.email.slice(0, 120),
-      subject: (msg.subject || 'General Inquiry').slice(0, 140),
-      message: msg.message.slice(0, 2000),
-      createdAt: serverTimestamp(),
-    });
-  }
-
-  for (const email of seedDb.newsletterSubscribers || []) {
-    const cleanEmail = email.trim().toLowerCase().slice(0, 120);
-    if (!cleanEmail) continue;
-    batch.set(doc(firestoreDb, 'newsletterSubscribers', emailToSubscriberDocId(cleanEmail)), {
-      email: cleanEmail,
-      subscribedAt: serverTimestamp(),
-    });
-  }
-
+// --- CLOUDINARY IMAGE UPLOAD HELPERS ---
+export async function uploadImageToCloudinary(
+  file: File
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   try {
-    await batch.commit();
+    const secureUrl = await uploadToCloudinary(file);
+    return { ok: true, url: secureUrl };
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'migration-batch');
-  }
-
-  return {
-    counts: {
-      settings: 1,
-      categories: seedDb.categories.length,
-      posts: seedDb.posts.length,
-      pages: seedDb.pages.length,
-      bannerAds: seedDb.bannerAds?.length || 0,
-      contactMessages: seedDb.contactMessages.length,
-      newsletterSubscribers: seedDb.newsletterSubscribers.length,
-    },
-  };
-}
-
-// --- FIREBASE STORAGE HELPERS ---
-export async function uploadImageToFirebaseStorage(
-  file: File,
-  folder: 'blogs' | 'uploads' | 'images' = 'blogs'
-): Promise<{ ok: true; url: string } | { ok: false; error: string; bucketNotReady?: boolean }> {
-  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const baseName =
-    file.name
-      .replace(/\.[^.]+$/, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]/g, '-')
-      .replace(/-+/g, '-')
-      .slice(0, 48) || 'image';
-
-  const filename = folder === 'images' ? `${baseName}.${ext}` : `${baseName}-${Date.now()}.${ext}`;
-  const objectRef = ref(storage, `${folder}/${filename}`);
-
-  try {
-    await uploadBytes(objectRef, file, {
-      contentType: file.type || 'image/jpeg',
-    });
-    const url = await getDownloadURL(objectRef);
-    return { ok: true, url };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const bucketNotReady =
-      msg.includes('404') ||
-      msg.includes('bucket-not-found') ||
-      msg.includes('storage/unknown') ||
-      msg.includes('storage/unauthorized');
-    return {
-      ok: false,
-      bucketNotReady,
-      error: bucketNotReady
-        ? `Firebase Storage bucket (${firebaseConfig.storageBucket}) is not initialized or rules block uploads. Enable Storage in Firebase Console -> Storage.`
-        : msg,
-    };
+    const msg = err instanceof Error ? err.message : 'Cloudinary upload failed.';
+    return { ok: false, error: msg };
   }
 }
 
-export async function listStorageMediaUrls(): Promise<string[]> {
-  const urls: string[] = [];
-  for (const folder of ['blogs', 'uploads', 'images']) {
-    try {
-      const res = await listAll(ref(storage, folder));
-      const folderUrls = await Promise.all(res.items.map((item) => getDownloadURL(item)));
-      urls.push(...folderUrls);
-    } catch {
-      // Ignore if bucket or folder not initialized yet
-    }
-  }
-  return urls;
-}
-
-export async function deleteStorageMediaByUrl(url: string): Promise<boolean> {
-  try {
-    const storageRef = ref(storage, url);
-    await deleteObject(storageRef);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function migratePublicImagesToStorage(
+export async function migratePublicImagesToCloudinary(
   localPaths: string[],
   currentDb: BlogDatabase
 ): Promise<{
@@ -483,22 +566,22 @@ export async function migratePublicImagesToStorage(
 
   for (const localPath of localPaths) {
     if (!localPath.startsWith('/')) continue;
-    const response = await fetch(localPath);
-    if (!response.ok) continue;
-    const blob = await response.blob();
-    const filename = localPath.split('/').pop() || 'image.jpg';
-    const file = new File([blob], filename, { type: blob.type || 'image/jpeg' });
-    const folder = localPath.startsWith('/images/') ? 'images' : 'uploads';
-    const result = await uploadImageToFirebaseStorage(file, folder);
-    if (!result.ok) {
+    try {
+      const response = await fetch(localPath);
+      if (!response.ok) continue;
+      const blob = await response.blob();
+      const filename = localPath.split('/').pop() || 'image.jpg';
+      const file = new File([blob], filename, { type: blob.type || 'image/jpeg' });
+      const secureUrl = await uploadToCloudinary(file);
+      uploadedMap[localPath] = secureUrl;
+    } catch (err) {
       return {
         uploadedMap,
         updatedPosts: currentDb.posts,
         updatedSettings: currentDb.settings,
-        error: result.error,
+        error: err instanceof Error ? err.message : 'Cloudinary migration failed.',
       };
     }
-    uploadedMap[localPath] = result.url;
   }
 
   const batch = writeBatch(firestoreDb);
@@ -529,25 +612,55 @@ export async function migratePublicImagesToStorage(
       imageUrl: uploadedMap[s.banner2.imageUrl] || s.banner2.imageUrl,
     },
   };
-  batch.set(doc(firestoreDb, 'settings', 'site'), cleanSettingsForFirestore(updatedSettings));
+  batch.set(doc(firestoreDb, 'settings', 'site'), cleanSettingsForFirestore(updatedSettings), {
+    merge: true,
+  });
 
   try {
     await batch.commit();
+    console.info('[Cloudinary] Migrated local assets to Cloudinary & Firestore:', uploadedMap);
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'storage-url-migration');
+    handleFirestoreError(err, OperationType.WRITE, 'cloudinary-url-migration');
   }
 
   return { uploadedMap, updatedPosts, updatedSettings };
 }
 
 // --- FIRESTORE CRUD OPERATIONS ---
+export async function fetchPostByIdFromFirestore(postId: string): Promise<PostItem | null> {
+  if (!postId || !isValidFirestoreId(postId)) {
+    return null;
+  }
+  const postRef = doc(firestoreDb, 'posts', postId);
+  try {
+    const snap = await getDoc(postRef);
+    if (!snap.exists()) {
+      console.warn('[Firestore] Post doc not found by ID:', postId);
+      return null;
+    }
+    const post = { ...(snap.data() as PostItem), id: snap.id };
+    console.info('[Firestore] Loaded post for editing:', { id: post.id, title: post.title });
+    return post;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `posts/${postId}`);
+  }
+}
+
 export async function saveSettingsToFirestore(
   settings: SiteSettings,
   adsTxt?: string
 ): Promise<SiteSettings> {
+  const settingsRef = doc(firestoreDb, 'settings', 'site');
   const payload = cleanSettingsForFirestore(settings, adsTxt);
   try {
-    await setDoc(doc(firestoreDb, 'settings', 'site'), payload, { merge: true });
+    const snap = await getDoc(settingsRef);
+    if (snap.exists()) {
+      await updateDoc(settingsRef, payload);
+      console.info('[Firestore] Updated settings/site via updateDoc');
+    } else {
+      await setDoc(settingsRef, payload);
+      console.info('[Firestore] Created settings/site via setDoc');
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'settings/site');
   }
@@ -563,8 +676,13 @@ export async function savePostToFirestore(
   categories: CategoryItem[],
   settings: SiteSettings
 ): Promise<{ post: PostItem; posts: PostItem[] }> {
+  const isExplicitEdit = Boolean(draft.id && draft.id.trim());
+  const generatedNewId = isExplicitEdit
+    ? draft.id!.trim()
+    : doc(collection(firestoreDb, 'posts')).id;
+
   const validated = validatePostPayload({
-    id: draft.id,
+    id: generatedNewId,
     title: draft.title,
     slug: draft.slug,
     content: draft.content,
@@ -573,6 +691,19 @@ export async function savePostToFirestore(
   if (!validated.ok) {
     throw new Error(validated.error);
   }
+
+  const postRef = doc(firestoreDb, 'posts', validated.id);
+  let liveSnap;
+  try {
+    liveSnap = isExplicitEdit ? await getDoc(postRef) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `posts/${validated.id}`);
+  }
+
+  const liveExisting = liveSnap?.exists()
+    ? ({ ...(liveSnap.data() as PostItem), id: liveSnap.id } as PostItem)
+    : undefined;
+  const existing = liveExisting || existingPosts.find((p) => p.id === validated.id);
 
   const categoryName = (draft.category || categories[0]?.name || 'Home Decor').trim();
   const matchedCat = categories.find(
@@ -590,7 +721,6 @@ export async function savePostToFirestore(
     uniqueSlug = `${validated.slug}-${suffix++}`;
   }
 
-  const existing = existingPosts.find((p) => p.id === validated.id);
   const savedPost: PostItem = {
     id: validated.id,
     slug: uniqueSlug,
@@ -617,13 +747,35 @@ export async function savePostToFirestore(
     comments: existing?.comments || [],
   };
 
+  const firestorePayload = cleanPostForFirestore(savedPost);
+
   try {
-    await setDoc(doc(firestoreDb, 'posts', savedPost.id), cleanPostForFirestore(savedPost));
+    if (liveSnap?.exists()) {
+      await updateDoc(postRef, firestorePayload);
+      console.info('[Firestore] Updated existing post with updateDoc:', {
+        id: savedPost.id,
+        title: savedPost.title,
+        slug: savedPost.slug,
+        status: savedPost.status,
+      });
+    } else {
+      await setDoc(postRef, firestorePayload);
+      console.info('[Firestore] Created new post with setDoc:', {
+        id: savedPost.id,
+        title: savedPost.title,
+        slug: savedPost.slug,
+        status: savedPost.status,
+      });
+    }
   } catch (err) {
-    handleFirestoreError(err, existing ? OperationType.UPDATE : OperationType.CREATE, `posts/${savedPost.id}`);
+    handleFirestoreError(
+      err,
+      liveSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      `posts/${savedPost.id}`
+    );
   }
 
-  const nextPosts = existing
+  const nextPosts = existingPosts.some((p) => p.id === savedPost.id)
     ? existingPosts.map((p) => (p.id === savedPost.id ? savedPost : p))
     : [savedPost, ...existingPosts];
 
@@ -635,13 +787,21 @@ export async function togglePostStatusInFirestore(
   existingPosts: PostItem[]
 ): Promise<PostItem[]> {
   const nextStatus: PostStatus = post.status === 'draft' ? 'published' : 'draft';
+  const updatedAt = new Date().toISOString().slice(0, 10);
   const updated: PostItem = {
     ...post,
     status: nextStatus,
-    updatedAt: new Date().toISOString().slice(0, 10),
+    updatedAt,
   };
   try {
-    await setDoc(doc(firestoreDb, 'posts', post.id), cleanPostForFirestore(updated));
+    await updateDoc(doc(firestoreDb, 'posts', post.id), {
+      status: nextStatus,
+      updatedAt,
+    });
+    console.info('[Firestore] Toggled post status via updateDoc:', {
+      id: post.id,
+      status: nextStatus,
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
   }
@@ -654,6 +814,7 @@ export async function deletePostFromFirestore(
 ): Promise<PostItem[]> {
   try {
     await deleteDoc(doc(firestoreDb, 'posts', postId));
+    console.info('[Firestore] Deleted post:', postId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `posts/${postId}`);
   }
@@ -665,10 +826,12 @@ export async function deletePostCommentFromFirestore(
   commentId: string,
   existingPosts: PostItem[]
 ): Promise<{ post: PostItem; posts: PostItem[] }> {
+  const updatedComments = (post.comments || []).filter((c) => c.id !== commentId);
+  const updatedAt = new Date().toISOString().slice(0, 10);
   const updatedPost: PostItem = {
     ...post,
-    comments: (post.comments || []).filter((c) => c.id !== commentId),
-    updatedAt: new Date().toISOString().slice(0, 10),
+    comments: updatedComments,
+    updatedAt,
   };
 
   try {
@@ -678,7 +841,11 @@ export async function deletePostCommentFromFirestore(
   }
 
   try {
-    await setDoc(doc(firestoreDb, 'posts', post.id), cleanPostForFirestore(updatedPost));
+    await updateDoc(doc(firestoreDb, 'posts', post.id), {
+      comments: updatedComments.slice(0, 50),
+      updatedAt,
+    });
+    console.info('[Firestore] Deleted post comment via updateDoc:', { postId: post.id, commentId });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
   }
@@ -699,32 +866,56 @@ export async function saveCategoryToFirestore(
   const slug = slugifyText(draft.slug || name).slice(0, 100);
   const group = (draft.group || 'Beauty Care').trim().slice(0, 80);
   const description = (draft.description || '').trim().slice(0, 400);
+  const imageUrl = (draft.imageUrl || '').trim().slice(0, SCHEMA_LIMITS.urlMax);
 
   if (existingCategories.some((c) => c.id !== draft.id && c.slug === slug)) {
     throw new Error('Another category already uses that slug.');
   }
 
-  const id = (draft.id || `cat-${Date.now()}`).trim();
-  const savedCat: CategoryItem = { id, name, slug, group, description };
+  const isExisting = Boolean(draft.id && draft.id.trim());
+  const id = isExisting ? draft.id!.trim() : `cat-${Date.now()}`;
+  const savedCat: CategoryItem = {
+    id,
+    name,
+    slug,
+    group,
+    description,
+    ...(imageUrl ? { imageUrl } : {}),
+  };
   const oldCat = existingCategories.find((c) => c.id === id);
 
+  const catRef = doc(firestoreDb, 'categories', id);
+  const catSnap = isExisting ? await getDoc(catRef) : null;
   const batch = writeBatch(firestoreDb);
-  batch.set(doc(firestoreDb, 'categories', id), savedCat);
+
+  if (catSnap?.exists()) {
+    batch.update(catRef, cleanCategoryForFirestore(savedCat));
+  } else {
+    batch.set(catRef, cleanCategoryForFirestore(savedCat));
+  }
 
   let nextPosts = existingPosts;
   if (oldCat && (oldCat.slug !== slug || oldCat.name !== name)) {
     nextPosts = existingPosts.map((p) => {
       if (p.categorySlug !== oldCat.slug) return p;
       const updated = { ...p, category: name, categorySlug: slug };
-      batch.set(doc(firestoreDb, 'posts', p.id), cleanPostForFirestore(updated));
+      batch.update(doc(firestoreDb, 'posts', p.id), {
+        category: name,
+        categorySlug: slug,
+      });
       return updated;
     });
   }
 
   try {
     await batch.commit();
+    console.info('[Firestore] Saved category:', savedCat);
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `categories/${id}`);
+    handleFirestoreError(
+      err,
+      catSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      `categories/${id}`
+    );
   }
 
   const nextCategories = oldCat
@@ -740,6 +931,7 @@ export async function deleteCategoryFromFirestore(
 ): Promise<CategoryItem[]> {
   try {
     await deleteDoc(doc(firestoreDb, 'categories', catId));
+    console.info('[Firestore] Deleted category:', catId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `categories/${catId}`);
   }
@@ -770,14 +962,17 @@ export async function renameTagInFirestore(
       }
     }
     const updated = { ...post, tags: nextTags };
-    batch.set(doc(firestoreDb, 'posts', post.id), cleanPostForFirestore(updated));
+    batch.update(doc(firestoreDb, 'posts', post.id), {
+      tags: normalizeTagList(nextTags),
+    });
     return updated;
   });
 
   try {
     await batch.commit();
+    console.info('[Firestore] Renamed tag:', { oldTag, newTag: cleanNew });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'posts/tags-rename');
+    handleFirestoreError(err, OperationType.UPDATE, 'posts/tags-rename');
   }
   return nextPosts;
 }
@@ -791,15 +986,19 @@ export async function deleteTagFromFirestore(
   const nextPosts = existingPosts.map((post) => {
     const tags = post.tags || [];
     if (!tags.some((t) => t.toLowerCase() === lower)) return post;
-    const updated = { ...post, tags: tags.filter((t) => t.toLowerCase() !== lower) };
-    batch.set(doc(firestoreDb, 'posts', post.id), cleanPostForFirestore(updated));
+    const filteredTags = tags.filter((t) => t.toLowerCase() !== lower);
+    const updated = { ...post, tags: filteredTags };
+    batch.update(doc(firestoreDb, 'posts', post.id), {
+      tags: normalizeTagList(filteredTags),
+    });
     return updated;
   });
 
   try {
     await batch.commit();
+    console.info('[Firestore] Deleted tag:', tag);
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'posts/tags-delete');
+    handleFirestoreError(err, OperationType.UPDATE, 'posts/tags-delete');
   }
   return nextPosts;
 }
@@ -838,7 +1037,8 @@ export async function saveBannerAdToFirestore(
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const id = (draft.id || `ad-${Date.now()}`).trim();
+  const isExisting = Boolean(draft.id && draft.id.trim());
+  const id = isExisting ? draft.id!.trim() : `ad-${Date.now()}`;
   const existing = existingAds.find((a) => a.id === id);
 
   const savedAd: BannerAdItem = {
@@ -855,14 +1055,29 @@ export async function saveBannerAdToFirestore(
     : [savedAd, ...existingAds];
   const nextSettings = syncSettingsAdCodes(settings, nextAds);
 
+  const adRef = doc(firestoreDb, 'bannerAds', id);
+  const adSnap = isExisting ? await getDoc(adRef) : null;
   const batch = writeBatch(firestoreDb);
-  batch.set(doc(firestoreDb, 'bannerAds', id), savedAd);
+
+  if (adSnap?.exists()) {
+    batch.update(adRef, {
+      id: savedAd.id,
+      name: savedAd.name,
+      placement: savedAd.placement,
+      code: savedAd.code,
+      enabled: savedAd.enabled,
+      updatedAt: savedAd.updatedAt,
+    });
+  } else {
+    batch.set(adRef, savedAd);
+  }
   batch.set(doc(firestoreDb, 'settings', 'site'), cleanSettingsForFirestore(nextSettings), {
     merge: true,
   });
 
   try {
     await batch.commit();
+    console.info('[Firestore] Saved banner ad:', id);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `bannerAds/${id}`);
   }
@@ -878,22 +1093,24 @@ export async function toggleBannerAdInFirestore(
 ): Promise<{ bannerAds: BannerAdItem[]; settings: SiteSettings }> {
   const target = existingAds.find((a) => a.id === id);
   if (!target) throw new Error('Advertisement not found.');
+  const updatedAt = new Date().toISOString().slice(0, 10);
   const updated: BannerAdItem = {
     ...target,
     enabled,
-    updatedAt: new Date().toISOString().slice(0, 10),
+    updatedAt,
   };
   const nextAds = existingAds.map((a) => (a.id === id ? updated : a));
   const nextSettings = syncSettingsAdCodes(settings, nextAds);
 
   const batch = writeBatch(firestoreDb);
-  batch.set(doc(firestoreDb, 'bannerAds', id), updated);
+  batch.update(doc(firestoreDb, 'bannerAds', id), { enabled, updatedAt });
   batch.set(doc(firestoreDb, 'settings', 'site'), cleanSettingsForFirestore(nextSettings), {
     merge: true,
   });
 
   try {
     await batch.commit();
+    console.info('[Firestore] Toggled banner ad:', { id, enabled });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `bannerAds/${id}`);
   }
@@ -917,6 +1134,7 @@ export async function deleteBannerAdFromFirestore(
 
   try {
     await batch.commit();
+    console.info('[Firestore] Deleted banner ad:', id);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `bannerAds/${id}`);
   }
@@ -934,11 +1152,18 @@ export async function savePageToFirestore(
 
   const safeContent = sanitizeEditorialHtml(draft.content || '<p></p>');
   const today = new Date().toISOString().slice(0, 10);
-  const existing = draft.id ? existingPages.find((p) => p.id === draft.id) : undefined;
+  const isExplicitEdit = Boolean(draft.id && draft.id.trim());
+  const id = isExplicitEdit ? draft.id!.trim() : `page-${Date.now()}`;
+  const pageRef = doc(firestoreDb, 'pages', id);
+  const liveSnap = isExplicitEdit ? await getDoc(pageRef) : null;
+  const existing = liveSnap?.exists()
+    ? ({ ...(liveSnap.data() as PageItem), id: liveSnap.id } as PageItem)
+    : existingPages.find((p) => p.id === id);
 
-  let slug = existing && CORE_PAGE_SLUGS.has(existing.slug)
-    ? existing.slug
-    : slugifyText(draft.slug || title).slice(0, 120);
+  let slug =
+    existing && CORE_PAGE_SLUGS.has(existing.slug)
+      ? existing.slug
+      : slugifyText(draft.slug || title).slice(0, 120);
 
   if (!existing) {
     let suffix = 2;
@@ -949,7 +1174,7 @@ export async function savePageToFirestore(
   }
 
   const savedPage: PageItem = {
-    id: (draft.id || `page-${Date.now()}`).trim(),
+    id,
     slug,
     title,
     subtitle: (draft.subtitle || '').trim().slice(0, 400),
@@ -962,9 +1187,20 @@ export async function savePageToFirestore(
   };
 
   try {
-    await setDoc(doc(firestoreDb, 'pages', savedPage.id), savedPage);
+    const payload = cleanPageForFirestore(savedPage);
+    if (liveSnap?.exists()) {
+      await updateDoc(pageRef, payload);
+      console.info('[Firestore] Updated page via updateDoc:', savedPage.id);
+    } else {
+      await setDoc(pageRef, payload);
+      console.info('[Firestore] Created page via setDoc:', savedPage.id);
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `pages/${savedPage.id}`);
+    handleFirestoreError(
+      err,
+      liveSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      `pages/${savedPage.id}`
+    );
   }
 
   return existing
@@ -981,6 +1217,7 @@ export async function deletePageFromFirestore(
   }
   try {
     await deleteDoc(doc(firestoreDb, 'pages', page.id));
+    console.info('[Firestore] Deleted page:', page.id);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `pages/${page.id}`);
   }
@@ -993,6 +1230,7 @@ export async function deleteContactMessageFromFirestore(
 ): Promise<ContactMessage[]> {
   try {
     await deleteDoc(doc(firestoreDb, 'contactMessages', messageId));
+    console.info('[Firestore] Deleted contact message:', messageId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `contactMessages/${messageId}`);
   }
@@ -1000,20 +1238,25 @@ export async function deleteContactMessageFromFirestore(
 }
 
 export async function deleteNewsletterSubscriberFromFirestore(
-  emailOrId: string,
+  subscriberIdOrEmail: string,
   subscribers: SubscriberRecord[]
 ): Promise<SubscriberRecord[]> {
   const match = subscribers.find(
-    (s) => s.id === emailOrId || s.email.toLowerCase() === emailOrId.toLowerCase()
+    (s) =>
+      s.id === subscriberIdOrEmail ||
+      s.email.toLowerCase() === subscriberIdOrEmail.toLowerCase()
   );
-  const docId = match?.id || emailToSubscriberDocId(emailOrId);
+  const docId = match?.id || emailToSubscriberDocId(subscriberIdOrEmail);
 
   try {
     await deleteDoc(doc(firestoreDb, 'newsletterSubscribers', docId));
+    console.info('[Firestore] Deleted newsletter subscriber:', docId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `newsletterSubscribers/${docId}`);
   }
   return subscribers.filter(
-    (s) => s.id !== docId && s.email.toLowerCase() !== emailOrId.toLowerCase()
+    (s) =>
+      s.id !== docId &&
+      s.email.toLowerCase() !== subscriberIdOrEmail.toLowerCase()
   );
 }
