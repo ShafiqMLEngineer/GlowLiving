@@ -222,9 +222,6 @@
   }
 }
 @layer utilities {
-  .\!visible {
-    visibility: visible !important;
-  }
   .collapse {
     visibility: collapse;
   }
@@ -341,6 +338,9 @@
   }
   .mt-4 {
     margin-top: calc(var(--spacing) * 4);
+  }
+  .mt-5 {
+    margin-top: calc(var(--spacing) * 5);
   }
   .mt-6 {
     margin-top: calc(var(--spacing) * 6);
@@ -465,14 +465,17 @@
   .h-32 {
     height: calc(var(--spacing) * 32);
   }
-  .h-40 {
-    height: calc(var(--spacing) * 40);
-  }
   .h-44 {
     height: calc(var(--spacing) * 44);
   }
   .h-\[145px\] {
     height: 145px;
+  }
+  .h-\[176px\] {
+    height: 176px;
+  }
+  .h-\[200px\] {
+    height: 200px;
   }
   .h-\[240px\] {
     height: 240px;
@@ -492,6 +495,12 @@
   .max-h-44 {
     max-height: calc(var(--spacing) * 44);
   }
+  .max-h-48 {
+    max-height: calc(var(--spacing) * 48);
+  }
+  .max-h-80 {
+    max-height: calc(var(--spacing) * 80);
+  }
   .min-h-\[72vh\] {
     min-height: 72vh;
   }
@@ -500,12 +509,6 @@
   }
   .min-h-\[140px\] {
     min-height: 140px;
-  }
-  .min-h-\[190px\] {
-    min-height: 190px;
-  }
-  .min-h-\[200px\] {
-    min-height: 200px;
   }
   .min-h-\[260px\] {
     min-height: 260px;
@@ -663,9 +666,6 @@
   }
   .items-center {
     align-items: center;
-  }
-  .items-end {
-    align-items: flex-end;
   }
   .items-start {
     align-items: flex-start;
@@ -861,6 +861,9 @@
   .bg-\[\#8A9A8B\] {
     background-color: #8A9A8B;
   }
+  .bg-\[\#FCE4EC\] {
+    background-color: #FCE4EC;
+  }
   .bg-\[\#FFF0F5\] {
     background-color: #FFF0F5;
   }
@@ -964,6 +967,9 @@
   }
   .object-cover {
     object-fit: cover;
+  }
+  .object-center {
+    object-position: center;
   }
   .p-0\.5 {
     padding: calc(var(--spacing) * 0.5);
@@ -1463,6 +1469,9 @@
     .hover\:bg-\[\#FFF0F5\]\/30:hover {
       background-color: color-mix(in oklab, #FFF0F5 30%, transparent);
     }
+    .hover\:bg-\[\#FFF0F5\]\/50:hover {
+      background-color: color-mix(in oklab, #FFF0F5 50%, transparent);
+    }
     .hover\:bg-black\/5:hover {
       background-color: color-mix(in srgb, #000 5%, transparent);
     }
@@ -1470,6 +1479,9 @@
       .hover\:bg-black\/5:hover {
         background-color: color-mix(in oklab, var(--color-black) 5%, transparent);
       }
+    }
+    .hover\:bg-neutral-50:hover {
+      background-color: var(--color-neutral-50);
     }
     .hover\:bg-rose-50:hover {
       background-color: var(--color-rose-50);
@@ -1545,6 +1557,9 @@
     .sm\:h-\[155px\] {
       height: 155px;
     }
+    .sm\:h-\[216px\] {
+      height: 216px;
+    }
     .sm\:h-\[320px\] {
       height: 320px;
     }
@@ -1553,6 +1568,9 @@
     }
     .sm\:h-\[390px\] {
       height: 390px;
+    }
+    .sm\:w-\[260px\] {
+      width: 260px;
     }
     .sm\:max-w-md {
       max-width: var(--container-md);
@@ -1569,9 +1587,6 @@
     .sm\:grid-cols-6 {
       grid-template-columns: repeat(6, minmax(0, 1fr));
     }
-    .sm\:grid-cols-\[240px_1fr\] {
-      grid-template-columns: 240px 1fr;
-    }
     .sm\:grid-cols-\[260px_1fr\] {
       grid-template-columns: 260px 1fr;
     }
@@ -1586,6 +1601,9 @@
     }
     .sm\:p-5 {
       padding: calc(var(--spacing) * 5);
+    }
+    .sm\:p-6 {
+      padding: calc(var(--spacing) * 6);
     }
     .sm\:p-8 {
       padding: calc(var(--spacing) * 8);
@@ -1675,6 +1693,9 @@
   }
   .\[\&_a\]\:inline-block a {
     display: inline-block;
+  }
+  .\[\&_a\]\:max-w-full a {
+    max-width: 100%;
   }
   .\[\&_img\]\:h-auto img {
     height: auto;

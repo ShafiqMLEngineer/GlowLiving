@@ -357,6 +357,10 @@ export function getPlacementAdCode(
     homepage: '',
     'between-posts': '',
     'in-article': db.settings.adCodes?.inArticle || '',
+    'before-content': '',
+    'middle-content': '',
+    'between-paragraphs': '',
+    'after-content': '',
     sidebar: db.settings.adCodes?.sidebar || '',
     footer: db.settings.adCodes?.footer || '',
   };

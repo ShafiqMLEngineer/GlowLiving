@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import AdSlot from '@/components/AdSlot';
+import EditorialAdBody from '@/components/EditorialAdBody';
 import Sidebar from '@/components/Sidebar';
 import ContactFormClient from '@/components/ContactFormClient';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
@@ -28,7 +29,7 @@ export default function StaticPageView({
   const galleryImages = publishedPosts.slice(0, 6).map((p) => p.imageUrl);
   const sections = settings.layout?.sections;
   const showSidebar = sections?.sidebar ?? true;
-  const adsEnabled = sections?.adsEnabled ?? true;
+  const adsEnabled = (sections?.adsEnabled ?? true) && page.adsEnabled !== false;
 
   return (
     <div style={{ backgroundColor: settings.blushBg, color: settings.charcoalInk }}>
@@ -37,6 +38,8 @@ export default function StaticPageView({
         adCode={settings.adCodes.header}
         bannerAds={bannerAds}
         adsEnabled={adsEnabled}
+        targetType="page"
+        targetId={page.id}
         className="max-w-[1200px] mx-auto px-5 pt-6"
       />
 
@@ -64,9 +67,12 @@ export default function StaticPageView({
             <p className="text-sm text-[#6B6266] mb-6">{page.subtitle}</p>
           )}
 
-          <div
-            className="bb-prose"
-            dangerouslySetInnerHTML={{ __html: safeContent }}
+          <EditorialAdBody
+            html={safeContent}
+            bannerAds={bannerAds}
+            adsEnabled={adsEnabled}
+            targetType="page"
+            targetId={page.id}
           />
 
           {showContactForm && (
@@ -84,6 +90,9 @@ export default function StaticPageView({
             popularPosts={publishedPosts}
             galleryImages={galleryImages}
             bannerAds={bannerAds}
+            targetType="page"
+            targetId={page.id}
+            entityAdsEnabled={page.adsEnabled !== false}
           />
         )}
       </main>

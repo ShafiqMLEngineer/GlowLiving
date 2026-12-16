@@ -12,8 +12,18 @@ interface SiteHeaderProps {
   pages: PageItem[];
 }
 
+function toGroupSlug(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
 export default function SiteHeader({ settings, categories, posts, pages }: SiteHeaderProps) {
-  const [openDropdown, setOpenDropdown] = useState<'beauty' | 'home' | null>(null);
+  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -36,6 +46,25 @@ export default function SiteHeader({ settings, categories, posts, pages }: SiteH
     () => categories.filter((c) => c.group === 'Home Living'),
     [categories]
   );
+  const customCategoryGroups = useMemo(() => {
+    const map = new Map<string, { name: string; slug: string; items: CategoryItem[] }>();
+    for (const cat of categories) {
+      const grp = (cat.group || '').trim();
+      if (!grp) continue;
+      const lower = grp.toLowerCase();
+      if (lower === 'home living' || lower === 'beauty care') continue;
+      const existing = map.get(lower);
+      if (existing) {
+        existing.items.push(cat);
+      } else {
+        const slug = toGroupSlug(grp);
+        if (slug) {
+          map.set(lower, { name: grp, slug, items: [cat] });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [categories]);
 
   const navPages = useMemo(
     () => pages.filter((p) => p.showInNav),
@@ -238,6 +267,41 @@ export default function SiteHeader({ settings, categories, posts, pages }: SiteH
                   )}
                 </div>
 
+                {/* Custom Category Groups */}
+                {customCategoryGroups.map((grp) => (
+                  <div
+                    key={grp.slug}
+                    className="relative"
+                    onMouseEnter={() => setOpenDropdown(grp.slug)}
+                    onMouseLeave={() => setOpenDropdown(null)}
+                  >
+                    <Link
+                      href={`/category/${grp.slug}`}
+                      className="inline-flex items-center gap-1 py-2 whitespace-nowrap hover:text-[#8A9A8B] transition-colors"
+                    >
+                      <span>{grp.name}</span>
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    </Link>
+                    {openDropdown === grp.slug && grp.items.length > 0 && (
+                      <div
+                        style={{ backgroundColor: settings.surfaceWhite }}
+                        className="absolute left-0 top-full w-48 rounded-xl border border-[#2B2B2B]/10 shadow-[0_10px_30px_rgba(43,43,43,0.08)] p-1.5 z-50"
+                      >
+                        {grp.items.map((sub) => (
+                          <Link
+                            key={sub.id}
+                            href={`/category/${sub.slug}`}
+                            onClick={() => setOpenDropdown(null)}
+                            className="block px-3 py-2 text-xs rounded-lg hover:bg-[#FFF0F5] transition-colors"
+                          >
+                            {sub.name}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
                 {navPages.map((pg) => (
                   <Link
                     key={pg.id}
@@ -313,6 +377,16 @@ export default function SiteHeader({ settings, categories, posts, pages }: SiteH
               >
                 Beauty Care ({beautyCategories.map((c) => c.name).join(', ')})
               </Link>
+              {customCategoryGroups.map((grp) => (
+                <Link
+                  key={grp.slug}
+                  href={`/category/${grp.slug}`}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="py-1.5 font-medium"
+                >
+                  {grp.name} ({grp.items.map((c) => c.name).join(', ')})
+                </Link>
+              ))}
               <div className="flex flex-wrap gap-3 pt-1 text-xs text-[#6B6266]">
                 {navPages.map((pg) => (
                   <Link

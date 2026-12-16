@@ -12,6 +12,9 @@ interface SidebarProps {
   popularPosts: PostItem[];
   galleryImages: string[];
   bannerAds?: BannerAdItem[];
+  targetType?: 'post' | 'page';
+  targetId?: string;
+  entityAdsEnabled?: boolean;
 }
 
 export default function Sidebar({
@@ -20,6 +23,9 @@ export default function Sidebar({
   popularPosts,
   galleryImages,
   bannerAds,
+  targetType,
+  targetId,
+  entityAdsEnabled = true,
 }: SidebarProps) {
   const igSlug = settings.instagramHandle.replace(/^@/, '') || 'glowlivingdecor';
 
@@ -169,7 +175,9 @@ export default function Sidebar({
         slot="sidebar"
         adCode={settings.adCodes.sidebar}
         bannerAds={bannerAds}
-        adsEnabled={adsEnabled}
+        adsEnabled={adsEnabled && entityAdsEnabled}
+        targetType={targetType}
+        targetId={targetId}
       />
     </aside>
   );

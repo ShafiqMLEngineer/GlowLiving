@@ -107,18 +107,21 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 <article
                   key={post.id}
                   style={{ backgroundColor: db.settings.surfaceWhite }}
-                  className="rounded-xl overflow-hidden shadow-[0_8px_22px_rgba(43,43,43,0.05)] grid grid-cols-1 sm:grid-cols-[240px_1fr]"
+                  className="rounded-xl overflow-hidden shadow-[0_8px_22px_rgba(43,43,43,0.05)] grid grid-cols-1 sm:grid-cols-[260px_1fr] sm:h-[216px]"
                 >
-                  <Link href={`/post/${post.slug}`} className="h-full min-h-[190px] block">
+                  <Link
+                    href={`/post/${post.slug}`}
+                    className="w-full h-[200px] sm:w-[260px] sm:h-[216px] overflow-hidden shrink-0 block bg-[#FFF0F5]"
+                  >
                     <img
                       src={post.imageUrl}
                       alt={post.title}
                       loading="lazy"
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover object-center block"
                     />
                   </Link>
-                  <div className="p-5 flex flex-col justify-center">
+                  <div className="p-5 sm:p-6 flex flex-col justify-center min-w-0">
                     <span
                       style={{
                         backgroundColor: db.settings.blushBadgeBg,
@@ -129,14 +132,14 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                       {post.category}
                     </span>
                     <Link href={`/post/${post.slug}`}>
-                      <h2 className="font-display text-xl font-semibold mb-2 hover:text-[#5E6E5F]">
+                      <h2 className="font-display text-xl font-semibold leading-snug line-clamp-2 mb-1.5 hover:text-[#5E6E5F] transition-colors">
                         {post.title}
                       </h2>
                     </Link>
-                    <p className="text-xs text-[#6B6266] leading-relaxed mb-3">
+                    <p className="text-xs sm:text-[13.5px] text-[#6B6266] leading-relaxed line-clamp-2 mb-2.5">
                       {post.excerpt}
                     </p>
-                    <div className="text-xs text-[#6B6266]">
+                    <div className="text-xs text-[#6B6266] mt-auto">
                       {post.author} · {post.publishedAt} · {post.readTime}
                     </div>
                   </div>

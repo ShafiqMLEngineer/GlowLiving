@@ -134,11 +134,19 @@ export function validateAndProcessAdCode(rawInput: string): AdValidationResult {
     };
   }
 
-  // Validate external script/iframe src protocols
-  const srcMatches = Array.from(trimmed.matchAll(/<(script|iframe)\b[^>]*\bsrc\s*=\s*(?:["']([^"']*)["']|([^\s>]+))/gi));
+  // Validate & normalize external script/iframe src protocols
+  let normalizedSnippet = trimmed;
+  const srcMatches = Array.from(
+    trimmed.matchAll(/<(script|iframe)\b[^>]*\bsrc\s*=\s*(?:["']([^"']*)["']|([^\s>]+))/gi)
+  );
   for (const m of srcMatches) {
     const srcVal = (m[2] || m[3] || '').trim();
-    if (!srcVal || (!srcVal.startsWith('https://') && !srcVal.startsWith('//'))) {
+    if (
+      !srcVal ||
+      (!srcVal.startsWith('https://') &&
+        !srcVal.startsWith('http://') &&
+        !srcVal.startsWith('//'))
+    ) {
       return {
         valid: false,
         mode: 'sandboxed',
@@ -147,10 +155,14 @@ export function validateAndProcessAdCode(rawInput: string): AdValidationResult {
       };
     }
   }
+  normalizedSnippet = normalizedSnippet.replace(
+    /(<(?:script|iframe)\b[^>]*\bsrc\s*=\s*["']?)http:\/\//gi,
+    '$1https://'
+  );
 
-  const hasScriptOrIframe = scriptOpens > 0 || iframeOpens > 0 || /<ins\b/i.test(trimmed);
+  const hasScriptOrIframe = scriptOpens > 0 || iframeOpens > 0 || /<ins\b/i.test(normalizedSnippet);
   if (hasScriptOrIframe) {
-    if (DANGEROUS_SCRIPT_BODY_REGEX.test(trimmed)) {
+    if (DANGEROUS_SCRIPT_BODY_REGEX.test(normalizedSnippet)) {
       return {
         valid: false,
         mode: 'sandboxed',
@@ -162,7 +174,7 @@ export function validateAndProcessAdCode(rawInput: string): AdValidationResult {
     return {
       valid: true,
       mode: 'sandboxed',
-      sanitizedHtml: trimmed,
+      sanitizedHtml: normalizedSnippet,
     };
   }
 

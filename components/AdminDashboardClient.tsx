@@ -58,6 +58,8 @@ import {
   saveSettingsToFirestore,
   SubscriberRecord,
   toggleBannerAdInFirestore,
+  togglePageAdsEnabledInFirestore,
+  togglePostAdsEnabledInFirestore,
   togglePostStatusInFirestore,
   uploadImageToCloudinary,
 } from '@/lib/firestoreAdminClient';
@@ -160,6 +162,7 @@ export default function AdminDashboardClient({
 
   // Category & Tag editor state
   const [editingCategory, setEditingCategory] = useState<Partial<CategoryItem> | null>(null);
+  const [customGroupMode, setCustomGroupMode] = useState(false);
   const [savingCategory, setSavingCategory] = useState(false);
   const [uploadingCategoryImage, setUploadingCategoryImage] = useState(false);
   const [renamingTag, setRenamingTag] = useState<{ oldTag: string; newTag: string } | null>(null);
@@ -621,11 +624,16 @@ export default function AdminDashboardClient({
       showNotice('Category name is required.', 'error');
       return;
     }
+    if (!(editingCategory.group || '').trim()) {
+      showNotice('Navigation group name is required.', 'error');
+      return;
+    }
     setSavingCategory(true);
     try {
       const res = await saveCategoryToFirestore(editingCategory, db.categories, db.posts);
       setDb({ ...db, categories: res.categories, posts: res.posts });
       setEditingCategory(null);
+      setCustomGroupMode(false);
       showNotice('Category saved to Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save category error:', err);
@@ -723,6 +731,44 @@ export default function AdminDashboardClient({
     } catch (err) {
       console.error('[AdminDashboard] Toggle ad error:', err);
       showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not toggle ad status.'), 'error');
+    }
+  };
+
+  const handleTogglePostAds = async (post: PostItem, adsEnabled: boolean) => {
+    if (!db) return;
+    try {
+      const nextPosts = await togglePostAdsEnabledInFirestore(post, adsEnabled, db.posts);
+      setDb({ ...db, posts: nextPosts });
+      if (editingPost?.id === post.id) {
+        setEditingPost({ ...editingPost, adsEnabled });
+      }
+      showNotice(
+        adsEnabled
+          ? `Ads enabled for "${post.title}".`
+          : `Ads disabled for "${post.title}".`
+      );
+    } catch (err) {
+      console.error('[AdminDashboard] Toggle post ads error:', err);
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not update post ad settings.'), 'error');
+    }
+  };
+
+  const handleTogglePageAds = async (page: PageItem, adsEnabled: boolean) => {
+    if (!db) return;
+    try {
+      const nextPages = await togglePageAdsEnabledInFirestore(page, adsEnabled, db.pages);
+      setDb({ ...db, pages: nextPages });
+      if (editingPage?.id === page.id) {
+        setEditingPage({ ...editingPage, adsEnabled });
+      }
+      showNotice(
+        adsEnabled
+          ? `Ads enabled for "${page.title}".`
+          : `Ads disabled for "${page.title}".`
+      );
+    } catch (err) {
+      console.error('[AdminDashboard] Toggle page ads error:', err);
+      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not update page ad settings.'), 'error');
     }
   };
 
@@ -1742,6 +1788,17 @@ export default function AdminDashboardClient({
                           />
                           <span>Show in Trending Grid</span>
                         </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPost.adsEnabled !== false}
+                            onChange={(e) => {
+                              setPostDirty(true);
+                              setEditingPost({ ...editingPost, adsEnabled: e.target.checked });
+                            }}
+                          />
+                          <span>Show Advertisements on This Post</span>
+                        </label>
                         {(editingPost.status || 'published') === 'published' && (
                           <label className="inline-flex items-center gap-2 cursor-pointer text-[#5E6E5F] font-medium">
                             <input
@@ -1944,15 +2001,16 @@ export default function AdminDashboardClient({
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setCustomGroupMode(false);
                         setEditingCategory({
                           name: '',
                           slug: '',
                           group: 'Beauty Care',
                           description: '',
                           imageUrl: '',
-                        })
-                      }
+                        });
+                      }}
                       className="px-4 py-2 rounded-xl bg-[#8A9A8B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -1993,16 +2051,70 @@ export default function AdminDashboardClient({
                           <label className="block text-xs font-medium mb-1">
                             Navigation Group
                           </label>
-                          <select
-                            value={editingCategory.group || 'Beauty Care'}
-                            onChange={(e) =>
-                              setEditingCategory({ ...editingCategory, group: e.target.value })
+                          {(() => {
+                            const groupOptions = ['Beauty Care', 'Home Living'];
+                            for (const c of db.categories) {
+                              const g = (c.group || '').trim();
+                              if (
+                                g &&
+                                !groupOptions.some((opt) => opt.toLowerCase() === g.toLowerCase())
+                              ) {
+                                groupOptions.push(g);
+                              }
                             }
-                            className="w-full px-3.5 py-2 rounded-xl border border-[#2B2B2B]/15 text-sm bg-white"
-                          >
-                            <option value="Beauty Care">Beauty Care</option>
-                            <option value="Home Living">Home Living</option>
-                          </select>
+                            const currentGroup = (editingCategory.group || '').trim();
+                            const isKnownOption = groupOptions.some(
+                              (opt) => opt.toLowerCase() === currentGroup.toLowerCase()
+                            );
+                            const selectValue =
+                              customGroupMode || (!isKnownOption && currentGroup.length > 0)
+                                ? '__custom__'
+                                : currentGroup || 'Beauty Care';
+
+                            return (
+                              <>
+                                <select
+                                  value={selectValue}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === '__custom__') {
+                                      setCustomGroupMode(true);
+                                      setEditingCategory({
+                                        ...editingCategory,
+                                        group: isKnownOption ? '' : currentGroup,
+                                      });
+                                    } else {
+                                      setCustomGroupMode(false);
+                                      setEditingCategory({ ...editingCategory, group: val });
+                                    }
+                                  }}
+                                  className="w-full px-3.5 py-2 rounded-xl border border-[#2B2B2B]/15 text-sm bg-white"
+                                >
+                                  {groupOptions.map((grp) => (
+                                    <option key={grp} value={grp}>
+                                      {grp}
+                                    </option>
+                                  ))}
+                                  <option value="__custom__">+ Custom Group...</option>
+                                </select>
+                                {(customGroupMode || (!isKnownOption && currentGroup.length > 0)) && (
+                                  <input
+                                    type="text"
+                                    required
+                                    value={editingCategory.group || ''}
+                                    onChange={(e) =>
+                                      setEditingCategory({
+                                        ...editingCategory,
+                                        group: e.target.value,
+                                      })
+                                    }
+                                    placeholder="e.g. Wellness, Lifestyle, Seasonal"
+                                    className="mt-2 w-full px-3.5 py-2 rounded-xl border border-[#2B2B2B]/15 text-sm"
+                                  />
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                       <div>
@@ -2121,7 +2233,10 @@ export default function AdminDashboardClient({
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => setEditingCategory(cat)}
+                                onClick={() => {
+                                  setCustomGroupMode(false);
+                                  setEditingCategory(cat);
+                                }}
                                 className="px-3 py-1.5 rounded-lg bg-[#FFF0F5] text-xs font-medium cursor-pointer"
                               >
                                 Edit
@@ -2239,11 +2354,15 @@ export default function AdminDashboardClient({
                   bannerAds={db.bannerAds || []}
                   adsTxt={adsTxt}
                   adsEnabledGlobally={settingsDraft.layout?.sections.adsEnabled ?? true}
+                  posts={db.posts}
+                  pages={db.pages}
                   onSaveAd={handleSaveAd}
                   onToggleAd={handleToggleAd}
                   onDeleteAd={requestDeleteAd}
                   onSaveAdsTxt={saveAdsTxt}
                   onToggleGlobalAds={toggleGlobalAds}
+                  onTogglePostAds={handleTogglePostAds}
+                  onTogglePageAds={handleTogglePageAds}
                 />
               )}
 
@@ -2393,6 +2512,16 @@ export default function AdminDashboardClient({
                             }
                           />
                           <span>Show in Footer Quick Links</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editingPage.adsEnabled !== false}
+                            onChange={(e) =>
+                              setEditingPage({ ...editingPage, adsEnabled: e.target.checked })
+                            }
+                          />
+                          <span>Show Advertisements on This Page</span>
                         </label>
                       </div>
                       <div className="flex gap-3">

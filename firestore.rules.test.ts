@@ -79,6 +79,13 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   assert.ok(rules.includes('match /contactMessages/{messageId}'));
   assert.ok(rules.includes('match /newsletterSubscribers/{subscriberId}'));
   assert.ok(rules.includes("resource.data.status == 'published' || isAdmin()"));
+  assert.ok(rules.includes("'before-content'"));
+  assert.ok(rules.includes("'middle-content'"));
+  assert.ok(rules.includes("'between-paragraphs'"));
+  assert.ok(rules.includes("'after-content'"));
+  assert.ok(rules.includes("'targetType'"));
+  assert.ok(rules.includes("'targetIds'"));
+  assert.ok(rules.includes("'adsEnabled'"));
   for (const slug of CORE_PAGE_SLUGS) {
     assert.ok(rules.includes(`'${slug}'`), `Missing core page protection for ${slug}`);
   }

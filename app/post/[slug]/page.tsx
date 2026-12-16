@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import AdSlot from '@/components/AdSlot';
+import EditorialAdBody from '@/components/EditorialAdBody';
 import Sidebar from '@/components/Sidebar';
 import PostInteractionBar from '@/components/PostInteractionBar';
 import PostComments from '@/components/PostComments';
@@ -60,7 +61,7 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
   const publishedPosts = getPublishedPosts(db.posts);
   const activeBannerAds = getActiveBannerAds(db.bannerAds);
   const categories = await getCategoryCounts(db);
-  const { headings, firstSectionHtml, remainingHtml } = buildArticleToc(post.content);
+  const { headings, html: sanitizedArticleHtml } = buildArticleToc(post.content);
 
   const sameCat = publishedPosts.filter(
     (p) => p.id !== post.id && p.categorySlug === post.categorySlug
@@ -73,7 +74,7 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
 
   const sections = db.settings.layout?.sections;
   const showSidebar = sections?.sidebar ?? true;
-  const adsEnabled = sections?.adsEnabled ?? true;
+  const adsEnabled = (sections?.adsEnabled ?? true) && post.adsEnabled !== false;
 
   const baseUrl =
     process.env.NEXT_PUBLIC_SITE_URL ||
@@ -156,6 +157,8 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
         adCode={db.settings.adCodes.header}
         bannerAds={activeBannerAds}
         adsEnabled={adsEnabled}
+        targetType="post"
+        targetId={post.id}
         className="max-w-[1200px] mx-auto px-5 pt-6"
       />
 
@@ -225,21 +228,15 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
             </div>
           )}
 
-          {/* First Section */}
-          <div className="bb-prose" dangerouslySetInnerHTML={{ __html: firstSectionHtml }} />
-
-          {/* Ad Slot 2: In-Article */}
-          <AdSlot
-            slot="in-article"
-            adCode={db.settings.adCodes.inArticle}
+          {/* Article Body + Targeted / Multi-Position Ads */}
+          <EditorialAdBody
+            html={sanitizedArticleHtml}
             bannerAds={activeBannerAds}
+            inArticleAdCode={db.settings.adCodes.inArticle}
             adsEnabled={adsEnabled}
+            targetType="post"
+            targetId={post.id}
           />
-
-          {/* Remaining Article Content */}
-          {remainingHtml && (
-            <div className="bb-prose" dangerouslySetInnerHTML={{ __html: remainingHtml }} />
-          )}
 
           {/* Tags */}
           {post.tags && post.tags.length > 0 && (
@@ -301,13 +298,15 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
                     href={`/post/${rel.slug}`}
                     className="text-left rounded-xl overflow-hidden border border-[#2B2B2B]/10 hover:-translate-y-0.5 transition-transform block"
                   >
-                    <img
-                      src={rel.imageUrl}
-                      alt={rel.title}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-28 object-cover"
-                    />
+                    <div className="w-full h-28 overflow-hidden shrink-0 bg-[#FFF0F5]">
+                      <img
+                        src={rel.imageUrl}
+                        alt={rel.title}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-center block"
+                      />
+                    </div>
                     <div className="p-3">
                       <div className="text-[11px] text-[#8A9A8B] font-medium mb-1">
                         {rel.category}
@@ -339,6 +338,9 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
             popularPosts={publishedPosts}
             galleryImages={galleryImages}
             bannerAds={activeBannerAds}
+            targetType="post"
+            targetId={post.id}
+            entityAdsEnabled={post.adsEnabled !== false}
           />
         )}
       </main>

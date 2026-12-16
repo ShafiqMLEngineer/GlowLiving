@@ -14,6 +14,7 @@ import {
   Quote,
 } from 'lucide-react';
 import { uploadToCloudinary } from '@/lib/cloudinary';
+import { isExternalHref } from '@/lib/sanitize';
 
 interface RichTextEditorProps {
   value: string;
@@ -187,12 +188,23 @@ export default function RichTextEditor({
   const handleApplyLink = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = linkUrl.trim();
-    if (!/^(\/|https?:\/\/)/i.test(trimmed)) {
-      setLinkError('URL must start with https://, http://, or /');
+    if (!/^(\/|#|https?:\/\/)/i.test(trimmed)) {
+      setLinkError('URL must start with https://, http://, /, or #');
       return;
     }
     setLinkError(null);
     exec('createLink', trimmed);
+    if (editorRef.current && isExternalHref(trimmed, window.location.hostname)) {
+      const anchors = Array.from(editorRef.current.querySelectorAll('a'));
+      for (const anchor of anchors) {
+        const rawHref = anchor.getAttribute('href') || '';
+        if (rawHref === trimmed || anchor.href === trimmed) {
+          anchor.setAttribute('target', '_blank');
+          anchor.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+      emitChange(editorRef.current.innerHTML);
+    }
     setLinkUrl('');
     setLinkOpen(false);
   };

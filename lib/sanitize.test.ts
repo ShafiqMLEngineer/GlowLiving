@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildArticleToc, isSafeUrl, sanitizeEditorialHtml } from './sanitize';
+import {
+  buildArticleToc,
+  enforceExternalLinks,
+  isExternalHref,
+  isSafeUrl,
+  sanitizeEditorialHtml,
+  splitEditorialHtmlForAds,
+} from './sanitize';
 
 test('buildArticleToc injects deterministic toc IDs into h2 headings and splits before second section', () => {
   const sample = `
@@ -24,7 +31,8 @@ test('buildArticleToc injects deterministic toc IDs into h2 headings and splits 
 });
 
 test('sanitizeEditorialHtml removes scripts and javascript URLs while preserving safe markup', () => {
-  const dirty = '<p onclick="alert(1)">Hello</p><script>evil()</script><a href="javascript:alert(2)">Link</a><img src="https://res.cloudinary.com/aooyxc3d/image/upload/v1/blogs/a.jpg">';
+  const dirty =
+    '<p onclick="alert(1)">Hello</p><script>evil()</script><a href="javascript:alert(2)">Link</a><img src="https://res.cloudinary.com/aooyxc3d/image/upload/v1/blogs/a.jpg">';
   const clean = sanitizeEditorialHtml(dirty);
 
   assert.doesNotMatch(clean, /<script/i);
@@ -33,4 +41,62 @@ test('sanitizeEditorialHtml removes scripts and javascript URLs while preserving
   assert.match(clean, /<img src="https:\/\/res\.cloudinary\.com\/aooyxc3d\/image\/upload\/v1\/blogs\/a\.jpg">/);
   assert.equal(isSafeUrl('https://example.com/image.png'), true);
   assert.equal(isSafeUrl('javascript:alert(1)'), false);
+});
+
+test('enforceExternalLinks adds target="_blank" and rel="noopener noreferrer" to external links only', () => {
+  const html = [
+    '<p>',
+    '<a href="https://pinterest.com/glowliving" class="ext">Pinterest</a>',
+    '<a href="http://example.org/decor" target="_self" rel="nofollow">Partner</a>',
+    '<a href="//cdn.external.test/guide">Protocol Relative</a>',
+    '<a href="/post/warm-minimalism">Internal Post</a>',
+    '<a href="#toc-1">Anchor Jump</a>',
+    '<a href="https://glowlivingdecor.com/about">Same Site</a>',
+    '<a href="mailto:hello@glowlivingdecor.com">Email</a>',
+    '</p>',
+  ].join(' ');
+
+  const out = enforceExternalLinks(html);
+
+  assert.match(
+    out,
+    /<a href="https:\/\/pinterest\.com\/glowliving" class="ext" target="_blank" rel="noopener noreferrer">Pinterest<\/a>/
+  );
+  assert.match(
+    out,
+    /<a href="http:\/\/example\.org\/decor" target="_blank" rel="nofollow noopener noreferrer">Partner<\/a>/
+  );
+  assert.match(
+    out,
+    /<a href="\/\/cdn\.external\.test\/guide" target="_blank" rel="noopener noreferrer">Protocol Relative<\/a>/
+  );
+  assert.match(out, /<a href="\/post\/warm-minimalism">Internal Post<\/a>/);
+  assert.match(out, /<a href="#toc-1">Anchor Jump<\/a>/);
+  assert.match(out, /<a href="https:\/\/glowlivingdecor\.com\/about">Same Site<\/a>/);
+  assert.match(out, /<a href="mailto:hello@glowlivingdecor\.com">Email<\/a>/);
+
+  assert.equal(isExternalHref('https://google.com'), true);
+  assert.equal(isExternalHref('/category/home-living'), false);
+  assert.equal(isExternalHref('#section-2'), false);
+});
+
+test('splitEditorialHtmlForAds splits cleanly at paragraph boundaries and middle without breaking nested tags', () => {
+  const sample =
+    '<p>Para 1</p><blockquote><p>Quoted nested para</p></blockquote><p>Para 2</p><p>Para 3</p><p>Para 4</p>';
+
+  const segments = splitEditorialHtmlForAds(sample, {
+    hasMiddleAd: true,
+    paragraphIndices: [1, 3],
+  });
+
+  // Top-level paragraphs are Para 1 (idx 1), Para 2 (idx 2), Para 3 (idx 3), Para 4 (idx 4)
+  // Middle of 4 top-level paragraphs is after Para 2 (idx 2)
+  assert.equal(segments.length, 4);
+  assert.equal(segments[0].afterParagraph, 1);
+  assert.equal(segments[0].html, '<p>Para 1</p>');
+  assert.equal(segments[1].isMiddleMarker, true);
+  assert.match(segments[1].html, /<blockquote><p>Quoted nested para<\/p><\/blockquote><p>Para 2<\/p>/);
+  assert.equal(segments[2].afterParagraph, 3);
+  assert.equal(segments[2].html, '<p>Para 3</p>');
+  assert.equal(segments[3].html, '<p>Para 4</p>');
 });

@@ -19,8 +19,14 @@ export type AdPlacement =
   | 'homepage'
   | 'between-posts'
   | 'in-article'
+  | 'before-content'
+  | 'middle-content'
+  | 'between-paragraphs'
+  | 'after-content'
   | 'sidebar'
   | 'footer';
+
+export type AdTargetType = 'global' | 'post' | 'page';
 
 export interface BannerAdItem {
   id: string;
@@ -29,6 +35,9 @@ export interface BannerAdItem {
   code: string;
   enabled: boolean;
   updatedAt: string;
+  targetType?: AdTargetType;
+  targetIds?: string[];
+  paragraphIndex?: number;
 }
 
 export interface NavLinkItem {
@@ -148,6 +157,7 @@ export interface PostItem {
   seoTitle: string;
   seoDescription: string;
   comments: PostComment[];
+  adsEnabled?: boolean;
 }
 
 export interface PageItem {
@@ -161,6 +171,7 @@ export interface PageItem {
   showInNav: boolean;
   showInFooter: boolean;
   updatedAt: string;
+  adsEnabled?: boolean;
 }
 
 export interface ContactMessage {

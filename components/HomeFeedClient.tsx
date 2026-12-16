@@ -187,14 +187,16 @@ export default function HomeFeedClient({
                 style={{ backgroundColor: settings.surfaceWhite }}
                 className="group rounded-xl overflow-hidden text-left shadow-[0_8px_22px_rgba(43,43,43,0.05)] hover:-translate-y-0.5 transition-transform flex flex-col"
               >
-                <img
-                  src={post.imageUrl}
-                  alt={post.title}
-                  loading="lazy"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-40 object-cover"
-                />
-                <div className="p-4 flex-1 flex flex-col">
+                <div className="w-full h-[176px] overflow-hidden shrink-0 bg-[#FFF0F5]">
+                  <img
+                    src={post.imageUrl}
+                    alt={post.title}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center block"
+                  />
+                </div>
+                <div className="p-4 flex-1 flex flex-col min-w-0">
                   <span
                     style={{
                       backgroundColor: settings.blushBadgeBg,
@@ -204,7 +206,7 @@ export default function HomeFeedClient({
                   >
                     {post.category}
                   </span>
-                  <h3 className="font-display text-[15.5px] font-semibold leading-snug mb-2 group-hover:text-[#5E6E5F] transition-colors">
+                  <h3 className="font-display text-[15.5px] font-semibold leading-snug mb-2 line-clamp-2 group-hover:text-[#5E6E5F] transition-colors">
                     {post.title}
                   </h3>
                   <div className="mt-auto text-[11px] text-[#6B6266]">
@@ -256,18 +258,21 @@ export default function HomeFeedClient({
                 <React.Fragment key={post.id}>
                   <article
                     style={{ backgroundColor: settings.surfaceWhite }}
-                    className="rounded-xl overflow-hidden shadow-[0_8px_22px_rgba(43,43,43,0.05)] grid grid-cols-1 sm:grid-cols-[260px_1fr]"
+                    className="rounded-xl overflow-hidden shadow-[0_8px_22px_rgba(43,43,43,0.05)] grid grid-cols-1 sm:grid-cols-[260px_1fr] sm:h-[216px]"
                   >
-                    <Link href={`/post/${post.slug}`} className="h-full min-h-[200px] block">
+                    <Link
+                      href={`/post/${post.slug}`}
+                      className="w-full h-[200px] sm:w-[260px] sm:h-[216px] overflow-hidden shrink-0 block bg-[#FFF0F5]"
+                    >
                       <img
                         src={post.imageUrl}
                         alt={post.title}
                         loading="lazy"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover object-center block"
                       />
                     </Link>
-                    <div className="p-6 flex flex-col justify-center">
+                    <div className="p-5 sm:p-6 flex flex-col justify-center min-w-0">
                       <Link
                         href={`/category/${post.categorySlug}`}
                         style={{
@@ -279,14 +284,14 @@ export default function HomeFeedClient({
                         {post.category}
                       </Link>
                       <Link href={`/post/${post.slug}`}>
-                        <h3 className="font-display text-xl font-semibold mb-2 hover:text-[#5E6E5F] transition-colors">
+                        <h3 className="font-display text-xl font-semibold leading-snug line-clamp-2 mb-1.5 hover:text-[#5E6E5F] transition-colors">
                           {post.title}
                         </h3>
                       </Link>
-                      <p className="text-xs sm:text-[13.5px] text-[#6B6266] leading-relaxed mb-3">
+                      <p className="text-xs sm:text-[13.5px] text-[#6B6266] leading-relaxed line-clamp-2 mb-2.5">
                         {post.excerpt}
                       </p>
-                      <div className="text-xs text-[#6B6266]">
+                      <div className="text-xs text-[#6B6266] mt-auto">
                         {post.author} · {post.publishedAt} · {post.readTime}
                       </div>
                     </div>

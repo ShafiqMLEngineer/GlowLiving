@@ -138,7 +138,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'slug', 'title', 'category', 'categorySlug', 'tags', 'status',
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
-          'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'comments'
+          'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription',
+          'comments', 'adsEnabled'
         ])
         && data.id == postId
         && isValidId(data.id)
@@ -160,7 +161,8 @@ service cloud.firestore {
         && (!('trending' in data) || data.trending is bool)
         && isOptString(data, 'seoTitle', 240)
         && isOptString(data, 'seoDescription', 500)
-        && (!('comments' in data) || (data.comments is list && data.comments.size() <= 50));
+        && (!('comments' in data) || (data.comments is list && data.comments.size() <= 50))
+        && (!('adsEnabled' in data) || data.adsEnabled is bool);
     }
 
     function isValidComment(data, postId, commentId) {
@@ -184,7 +186,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'slug', 'title', 'content'])
         && data.keys().hasOnly([
           'id', 'slug', 'title', 'subtitle', 'content',
-          'seoTitle', 'seoDescription', 'showInNav', 'showInFooter', 'updatedAt'
+          'seoTitle', 'seoDescription', 'showInNav', 'showInFooter',
+          'updatedAt', 'adsEnabled'
         ])
         && data.id == pageId
         && isValidId(data.id)
@@ -197,18 +200,29 @@ service cloud.firestore {
         && isOptString(data, 'seoDescription', 500)
         && (!('showInNav' in data) || data.showInNav is bool)
         && (!('showInFooter' in data) || data.showInFooter is bool)
-        && isOptString(data, 'updatedAt', 40);
+        && isOptString(data, 'updatedAt', 40)
+        && (!('adsEnabled' in data) || data.adsEnabled is bool);
     }
 
     function isValidBannerAd(data, adId) {
       return data.keys().hasAll(['id', 'name', 'placement', 'code', 'enabled'])
-        && data.keys().hasOnly(['id', 'name', 'placement', 'code', 'enabled', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'placement', 'code', 'enabled',
+          'targetType', 'targetIds', 'paragraphIndex', 'updatedAt'
+        ])
         && data.id == adId
         && isValidId(data.id)
         && isReqString(data, 'name', 1, 120)
-        && data.placement in ['header', 'homepage', 'between-posts', 'in-article', 'sidebar', 'footer']
+        && data.placement in [
+          'header', 'homepage', 'between-posts', 'in-article',
+          'before-content', 'middle-content', 'between-paragraphs', 'after-content',
+          'sidebar', 'footer'
+        ]
         && isReqString(data, 'code', 1, 20000)
         && data.enabled is bool
+        && (!('targetType' in data) || data.targetType in ['global', 'post', 'page'])
+        && (!('targetIds' in data) || (data.targetIds is list && data.targetIds.size() <= 100 && (data.targetIds.size() == 0 || data.targetIds[0] is string)))
+        && (!('paragraphIndex' in data) || (data.paragraphIndex is number && data.paragraphIndex >= 1 && data.paragraphIndex <= 20))
         && isOptString(data, 'updatedAt', 40);
     }
 
@@ -304,7 +318,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'id', 'slug', 'title', 'category', 'categorySlug', 'tags', 'status',
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
-          'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'comments'
+          'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription',
+          'comments', 'adsEnabled'
         ]);
       allow delete: if isAdmin() && isValidId(postId);
 
@@ -327,7 +342,8 @@ service cloud.firestore {
         && isValidPage(incoming(), pageId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'id', 'slug', 'title', 'subtitle', 'content',
-          'seoTitle', 'seoDescription', 'showInNav', 'showInFooter', 'updatedAt'
+          'seoTitle', 'seoDescription', 'showInNav', 'showInFooter',
+          'updatedAt', 'adsEnabled'
         ]);
       allow delete: if isAdmin() && isValidId(pageId)
         && !(existing().slug in ['about', 'contact', 'privacy-policy', 'disclaimer']);
@@ -340,7 +356,8 @@ service cloud.firestore {
       allow update: if isAdmin() && isValidId(adId)
         && isValidBannerAd(incoming(), adId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'id', 'name', 'placement', 'code', 'enabled', 'updatedAt'
+          'id', 'name', 'placement', 'code', 'enabled',
+          'targetType', 'targetIds', 'paragraphIndex', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(adId);
     }

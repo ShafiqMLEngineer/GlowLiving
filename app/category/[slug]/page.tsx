@@ -3,7 +3,14 @@ import Link from 'next/link';
 import type { Metadata } from 'next';
 import AdSlot from '@/components/AdSlot';
 import Sidebar from '@/components/Sidebar';
-import { getActiveBannerAds, getCategoryCounts, getPostsByGroup, getPublishedPosts, readDb } from '@/lib/db';
+import {
+  getActiveBannerAds,
+  getCategoryCounts,
+  getPostsByGroup,
+  getPublishedPosts,
+  readDb,
+  slugify,
+} from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,8 +21,10 @@ interface CategoryPageProps {
 export async function generateMetadata({ params }: CategoryPageProps): Promise<Metadata> {
   const db = await readDb();
   const cat = db.categories.find((c) => c.slug === params.slug);
+  const matchedGroup = db.categories.find((c) => slugify(c.group) === params.slug)?.group;
   const label =
     cat?.name ||
+    matchedGroup ||
     (params.slug === 'beauty-care'
       ? 'Beauty Care'
       : params.slug === 'home-living'
@@ -36,6 +45,7 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
   const publishedPosts = getPublishedPosts(db.posts);
   const activeBannerAds = getActiveBannerAds(db.bannerAds);
   const matchedCat = db.categories.find((c) => c.slug === params.slug);
+  const matchedGroup = db.categories.find((c) => slugify(c.group) === params.slug)?.group;
   const posts = getPostsByGroup(publishedPosts, db.categories, params.slug);
   const galleryImages = publishedPosts.slice(0, 6).map((p) => p.imageUrl);
 
@@ -45,6 +55,7 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
 
   const headingTitle =
     matchedCat?.name ||
+    matchedGroup ||
     (params.slug === 'beauty-care'
       ? 'Beauty Care'
       : params.slug === 'home-living'
@@ -85,12 +96,14 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
               <p className="text-xs sm:text-sm text-[#6B6266]">{matchedCat.description}</p>
             )}
             {matchedCat?.imageUrl && (
-              <img
-                src={matchedCat.imageUrl}
-                alt={headingTitle}
-                referrerPolicy="no-referrer"
-                className="w-full h-44 sm:h-52 object-cover rounded-xl mt-4"
-              />
+              <div className="w-full h-44 sm:h-52 overflow-hidden rounded-xl mt-4 bg-[#FFF0F5]">
+                <img
+                  src={matchedCat.imageUrl}
+                  alt={headingTitle}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-center block"
+                />
+              </div>
             )}
           </div>
 
@@ -116,18 +129,21 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
                 <React.Fragment key={post.id}>
                   <article
                     style={{ backgroundColor: db.settings.surfaceWhite }}
-                    className="rounded-xl overflow-hidden shadow-[0_8px_22px_rgba(43,43,43,0.05)] grid grid-cols-1 sm:grid-cols-[260px_1fr]"
+                    className="rounded-xl overflow-hidden shadow-[0_8px_22px_rgba(43,43,43,0.05)] grid grid-cols-1 sm:grid-cols-[260px_1fr] sm:h-[216px]"
                   >
-                    <Link href={`/post/${post.slug}`} className="h-full min-h-[200px] block">
+                    <Link
+                      href={`/post/${post.slug}`}
+                      className="w-full h-[200px] sm:w-[260px] sm:h-[216px] overflow-hidden shrink-0 block bg-[#FFF0F5]"
+                    >
                       <img
                         src={post.imageUrl}
                         alt={post.title}
                         loading="lazy"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover object-center block"
                       />
                     </Link>
-                    <div className="p-6 flex flex-col justify-center">
+                    <div className="p-5 sm:p-6 flex flex-col justify-center min-w-0">
                       <span
                         style={{
                           backgroundColor: db.settings.blushBadgeBg,
@@ -138,14 +154,14 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
                         {post.category}
                       </span>
                       <Link href={`/post/${post.slug}`}>
-                        <h2 className="font-display text-xl font-semibold mb-2 hover:text-[#5E6E5F] transition-colors">
+                        <h2 className="font-display text-xl font-semibold leading-snug line-clamp-2 mb-1.5 hover:text-[#5E6E5F] transition-colors">
                           {post.title}
                         </h2>
                       </Link>
-                      <p className="text-xs sm:text-[13.5px] text-[#6B6266] leading-relaxed mb-3">
+                      <p className="text-xs sm:text-[13.5px] text-[#6B6266] leading-relaxed line-clamp-2 mb-2.5">
                         {post.excerpt}
                       </p>
-                      <div className="text-xs text-[#6B6266]">
+                      <div className="text-xs text-[#6B6266] mt-auto">
                         {post.author} · {post.publishedAt} · {post.readTime}
                       </div>
                     </div>

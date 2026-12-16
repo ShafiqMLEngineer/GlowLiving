@@ -30,8 +30,10 @@ import {
   slugifyText,
   validatePostPayload,
 } from '@/lib/validation';
+import { normalizeAdParagraphIndex } from '@/lib/adTargeting';
 import {
   AdPlacement,
+  AdTargetType,
   BannerAdItem,
   BlogDatabase,
   CategoryItem,
@@ -225,6 +227,7 @@ function cleanPostForFirestore(post: PostItem): Record<string, unknown> {
     seoTitle: (post.seoTitle || '').slice(0, 240),
     seoDescription: (post.seoDescription || '').slice(0, 500),
     comments: Array.isArray(post.comments) ? post.comments.slice(0, 50) : [],
+    adsEnabled: post.adsEnabled !== false,
   };
 }
 
@@ -251,6 +254,7 @@ function cleanPageForFirestore(page: PageItem): Record<string, unknown> {
     showInNav: Boolean(page.showInNav),
     showInFooter: Boolean(page.showInFooter),
     updatedAt: (page.updatedAt || new Date().toISOString().slice(0, 10)).slice(0, 40),
+    adsEnabled: page.adsEnabled !== false,
   };
 }
 
@@ -751,6 +755,7 @@ export async function savePostToFirestore(
     seoTitle: (draft.seoTitle || `${validated.title} | ${settings.siteTitle}`).trim(),
     seoDescription: (draft.seoDescription || draft.excerpt || existing?.excerpt || '').trim(),
     comments: existing?.comments || [],
+    adsEnabled: draft.adsEnabled ?? existing?.adsEnabled ?? true,
   };
 
   const firestorePayload = cleanPostForFirestore(savedPost);
@@ -1031,7 +1036,12 @@ export async function deleteTagFromFirestore(
 function syncSettingsAdCodes(settings: SiteSettings, ads: BannerAdItem[]): SiteSettings {
   const joinPlacement = (p: AdPlacement) =>
     ads
-      .filter((a) => a.enabled && a.placement === p)
+      .filter(
+        (a) =>
+          a.enabled &&
+          (!a.targetType || a.targetType === 'global') &&
+          a.placement === p
+      )
       .map((a) => a.code.trim())
       .filter(Boolean)
       .join('\n');
@@ -1068,6 +1078,35 @@ export async function saveBannerAdToFirestore(
 
   const existing = existingAds.find((a) => a.id === id);
 
+  const rawTargetType = draft.targetType ?? existing?.targetType ?? 'global';
+  const targetType: AdTargetType =
+    rawTargetType === 'post' || rawTargetType === 'page' ? rawTargetType : 'global';
+  const rawTargetIds = Array.isArray(draft.targetIds)
+    ? draft.targetIds
+    : existing?.targetIds || [];
+  const targetIds =
+    targetType === 'global'
+      ? []
+      : Array.from(
+          new Set(
+            rawTargetIds
+              .map((tid) => String(tid).trim())
+              .filter((tid) => tid.length > 0 && isValidFirestoreId(tid))
+          )
+        ).slice(0, 100);
+
+  if (targetType !== 'global' && targetIds.length === 0) {
+    throw new Error(
+      targetType === 'post'
+        ? 'Please select at least one blog post for this targeted advertisement.'
+        : 'Please select at least one static page for this targeted advertisement.'
+    );
+  }
+
+  const paragraphIndex = normalizeAdParagraphIndex(
+    draft.paragraphIndex ?? existing?.paragraphIndex
+  );
+
   const savedAd: BannerAdItem = {
     id,
     name,
@@ -1075,6 +1114,9 @@ export async function saveBannerAdToFirestore(
     code: validation.sanitizedHtml,
     enabled: draft.enabled ?? existing?.enabled ?? true,
     updatedAt: today,
+    targetType,
+    targetIds,
+    paragraphIndex,
   };
 
   const nextAds = existing
@@ -1099,6 +1141,9 @@ export async function saveBannerAdToFirestore(
       code: savedAd.code,
       enabled: savedAd.enabled,
       updatedAt: savedAd.updatedAt,
+      targetType: savedAd.targetType,
+      targetIds: savedAd.targetIds,
+      paragraphIndex: savedAd.paragraphIndex,
     });
   } else {
     batch.set(adRef, savedAd);
@@ -1241,6 +1286,7 @@ export async function savePageToFirestore(
     showInNav: Boolean(draft.showInNav),
     showInFooter: Boolean(draft.showInFooter ?? true),
     updatedAt: today,
+    adsEnabled: draft.adsEnabled ?? existing?.adsEnabled ?? true,
   };
 
   try {
@@ -1280,6 +1326,44 @@ export async function deletePageFromFirestore(
     handleFirestoreError(err, OperationType.DELETE, `pages/${page.id}`);
   }
   return existingPages.filter((p) => p.id !== page.id);
+}
+
+export async function togglePostAdsEnabledInFirestore(
+  post: PostItem,
+  adsEnabled: boolean,
+  existingPosts: PostItem[]
+): Promise<PostItem[]> {
+  await requireVerifiedAdminUser(OperationType.UPDATE, `posts/${post.id}`);
+  const updatedAt = new Date().toISOString().slice(0, 10);
+  try {
+    await updateDoc(doc(firestoreDb, 'posts', post.id), {
+      adsEnabled,
+      updatedAt,
+    });
+    console.info('[Firestore] Toggled post adsEnabled:', { id: post.id, adsEnabled });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `posts/${post.id}`);
+  }
+  return existingPosts.map((p) => (p.id === post.id ? { ...p, adsEnabled, updatedAt } : p));
+}
+
+export async function togglePageAdsEnabledInFirestore(
+  page: PageItem,
+  adsEnabled: boolean,
+  existingPages: PageItem[]
+): Promise<PageItem[]> {
+  await requireVerifiedAdminUser(OperationType.UPDATE, `pages/${page.id}`);
+  const updatedAt = new Date().toISOString().slice(0, 10);
+  try {
+    await updateDoc(doc(firestoreDb, 'pages', page.id), {
+      adsEnabled,
+      updatedAt,
+    });
+    console.info('[Firestore] Toggled page adsEnabled:', { id: page.id, adsEnabled });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pages/${page.id}`);
+  }
+  return existingPages.map((p) => (p.id === page.id ? { ...p, adsEnabled, updatedAt } : p));
 }
 
 export async function deleteContactMessageFromFirestore(
