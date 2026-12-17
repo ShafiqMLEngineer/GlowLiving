@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import AdSlot from '@/components/AdSlot';
 import Sidebar from '@/components/Sidebar';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import {
   BannerAdItem,
   CategoryItem,
@@ -69,8 +70,9 @@ export default function HomeFeedClient({
           className="group relative rounded-xl overflow-hidden text-left shadow-[0_8px_22px_rgba(43,43,43,0.06)] min-h-[140px] block"
         >
           <img
-            src={banner.imageUrl}
+            src={getOptimizedCloudinaryUrl(banner.imageUrl, { width: 720 })}
             alt={banner.title}
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-full h-[145px] sm:h-[155px] object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
@@ -106,12 +108,14 @@ export default function HomeFeedClient({
         >
           <div className="relative">
             <img
-              src={current.imageUrl}
+              src={getOptimizedCloudinaryUrl(current.imageUrl, { width: 1200 })}
               alt={current.title}
+              fetchPriority="high"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-full h-[280px] sm:h-[390px] object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex flex-col justify-end p-6 sm:p-8 text-white">
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex flex-col justify-end p-5 pt-16 sm:p-8 lg:px-16 lg:py-8 text-white">
               <span
                 style={{
                   backgroundColor: settings.blushBadgeBg,
@@ -148,7 +152,7 @@ export default function HomeFeedClient({
                       (i) => (i - 1 + effectiveSlider.length) % effectiveSlider.length
                     )
                   }
-                  className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-[#2B2B2B] flex items-center justify-center shadow cursor-pointer hover:bg-white"
+                  className="absolute top-3 right-14 lg:right-auto lg:left-3 lg:top-1/2 lg:-translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-[#2B2B2B] flex items-center justify-center shadow cursor-pointer hover:bg-white"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -156,7 +160,7 @@ export default function HomeFeedClient({
                   type="button"
                   aria-label="Next slide"
                   onClick={() => setSlideIndex((i) => (i + 1) % effectiveSlider.length)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-[#2B2B2B] flex items-center justify-center shadow cursor-pointer hover:bg-white"
+                  className="absolute top-3 right-3 lg:top-1/2 lg:-translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-[#2B2B2B] flex items-center justify-center shadow cursor-pointer hover:bg-white"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -189,9 +193,10 @@ export default function HomeFeedClient({
               >
                 <div className="w-full h-[176px] overflow-hidden shrink-0 bg-[#FFF0F5]">
                   <img
-                    src={post.imageUrl}
+                    src={getOptimizedCloudinaryUrl(post.imageUrl, { width: 480 })}
                     alt={post.title}
                     loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-center block"
                   />
@@ -265,9 +270,10 @@ export default function HomeFeedClient({
                       className="w-full h-[200px] sm:w-[260px] sm:h-[216px] overflow-hidden shrink-0 block bg-[#FFF0F5]"
                     >
                       <img
-                        src={post.imageUrl}
+                        src={getOptimizedCloudinaryUrl(post.imageUrl, { width: 520 })}
                         alt={post.title}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover object-center block"
                       />

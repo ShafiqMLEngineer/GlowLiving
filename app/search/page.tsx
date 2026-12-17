@@ -3,7 +3,14 @@ import Link from 'next/link';
 import type { Metadata } from 'next';
 import AdSlot from '@/components/AdSlot';
 import Sidebar from '@/components/Sidebar';
-import { getActiveBannerAds, getCategoryCounts, getPublishedPosts, readDb } from '@/lib/db';
+import {
+  getActiveBannerAds,
+  getCategoryCounts,
+  getPublishedPosts,
+  readDb,
+  slimPostsForClient,
+} from '@/lib/db';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -114,9 +121,10 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                     className="w-full h-[200px] sm:w-[260px] sm:h-[216px] overflow-hidden shrink-0 block bg-[#FFF0F5]"
                   >
                     <img
-                      src={post.imageUrl}
+                      src={getOptimizedCloudinaryUrl(post.imageUrl, { width: 520 })}
                       alt={post.title}
                       loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover object-center block"
                     />
@@ -153,7 +161,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
           <Sidebar
             settings={db.settings}
             categories={categories}
-            popularPosts={publishedPosts}
+            popularPosts={slimPostsForClient(publishedPosts.slice(0, 4))}
             galleryImages={galleryImages}
             bannerAds={activeBannerAds}
           />

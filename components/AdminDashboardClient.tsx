@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   CheckCircle2,
@@ -27,15 +29,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import RichTextEditor from '@/components/RichTextEditor';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
-import BannerAdsPanel from '@/components/admin/BannerAdsPanel';
-import LayoutManagerPanel from '@/components/admin/LayoutManagerPanel';
-import PostPreviewModal from '@/components/admin/PostPreviewModal';
-import MenusManagerPanel from '@/components/admin/MenusManagerPanel';
 import { useFirebase } from '@/lib/firebaseProvider';
 import { getFriendlyFirestoreErrorMessage } from '@/lib/firestoreErrors';
+import { NAV_BROADCAST_CHANNEL, NAV_UPDATED_EVENT } from '@/lib/navUtils';
 import {
+  clearVerifiedAdminCache,
   CLIENT_DEFAULT_LAYOUT,
   collectKnownMediaUrls,
   deleteBannerAdFromFirestore,
@@ -50,12 +49,12 @@ import {
   fetchPostByIdFromFirestore,
   migrateJsonToFirestore,
   migratePublicImagesToCloudinary,
+  patchSettingsInFirestore,
   renameTagInFirestore,
   saveBannerAdToFirestore,
   saveCategoryToFirestore,
   savePageToFirestore,
   savePostToFirestore,
-  saveSettingsToFirestore,
   SubscriberRecord,
   toggleBannerAdInFirestore,
   togglePageAdsEnabledInFirestore,
@@ -68,11 +67,39 @@ import {
   BlogDatabase,
   CategoryItem,
   LayoutSettings,
+  NavLinkItem,
   PageItem,
   PostItem,
   PostStatus,
   SiteSettings,
 } from '@/types/blog';
+
+const PanelLoadingFallback = () => (
+  <div className="bg-white rounded-xl border border-[#2B2B2B]/10 p-8 text-center text-xs text-[#6B6266]">
+    Loading panel...
+  </div>
+);
+
+const RichTextEditor = dynamic(() => import('@/components/RichTextEditor'), {
+  ssr: false,
+  loading: () => (
+    <div className="rounded-xl border border-[#2B2B2B]/15 bg-[#FAF6F8]/60 p-8 text-center text-xs text-[#6B6266]">
+      Loading editor...
+    </div>
+  ),
+});
+const BannerAdsPanel = dynamic(() => import('@/components/admin/BannerAdsPanel'), {
+  loading: PanelLoadingFallback,
+});
+const LayoutManagerPanel = dynamic(() => import('@/components/admin/LayoutManagerPanel'), {
+  loading: PanelLoadingFallback,
+});
+const MenusManagerPanel = dynamic(() => import('@/components/admin/MenusManagerPanel'), {
+  loading: PanelLoadingFallback,
+});
+const PostPreviewModal = dynamic(() => import('@/components/admin/PostPreviewModal'), {
+  ssr: false,
+});
 
 type AdminTab =
   | 'overview'
@@ -193,9 +220,44 @@ export default function AdminDashboardClient({
   const [mediaSearch, setMediaSearch] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState(false);
 
+  const router = useRouter();
+  const saveSettingsLockRef = useRef(false);
+  const savePostLockRef = useRef(false);
+
   const showNotice = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
   }, []);
+
+  const broadcastNavUpdate = useCallback((navLinks?: NavLinkItem[]) => {
+    if (!Array.isArray(navLinks) || typeof window === 'undefined') return;
+    try {
+      window.dispatchEvent(new CustomEvent(NAV_UPDATED_EVENT, { detail: { navLinks } }));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel(NAV_BROADCAST_CHANNEL);
+        channel.postMessage({ navLinks });
+        channel.close();
+      }
+    } catch {
+      // Ignore broadcast errors in restricted contexts
+    }
+  }, []);
+
+  const triggerSiteRevalidate = useCallback(async () => {
+    try {
+      const freshToken = (await user?.getIdToken().catch(() => null)) || authToken;
+      const headers: HeadersInit = { 'X-Requested-With': 'XMLHttpRequest' };
+      if (freshToken) headers.Authorization = `Bearer ${freshToken}`;
+      await fetch('/api/admin/revalidate', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // Non-fatal: cache also expires automatically within 30s
+    } finally {
+      router.refresh();
+    }
+  }, [authToken, router, user]);
 
   useEffect(() => {
     if (!toast) return;
@@ -254,6 +316,7 @@ export default function AdminDashboardClient({
   }, [authReady, isAdminUser, initialAdsTxt, loadAdminData, seedData, user?.emailVerified]);
 
   const handleLogout = async () => {
+    clearVerifiedAdminCache();
     setDb(null);
     setSettingsDraft(null);
     await onServerLogout();
@@ -394,7 +457,11 @@ export default function AdminDashboardClient({
         return null;
       }
       setMediaFiles((prev) => Array.from(new Set([result.url, ...prev])));
-      showNotice('Image uploaded to Cloudinary!');
+      showNotice(
+        result.reused
+          ? 'Reused existing image from Cloudinary (already uploaded).'
+          : 'Image uploaded to Cloudinary!'
+      );
       return result.url;
     } catch (err) {
       console.error('[AdminDashboard] Upload error:', err);
@@ -582,6 +649,8 @@ export default function AdminDashboardClient({
       status: overrideStatus || editingPost.status || 'published',
     };
 
+    if (savePostLockRef.current) return;
+    savePostLockRef.current = true;
     const wasEdit = Boolean(editingPost.id);
     setSavingPost(true);
     try {
@@ -590,6 +659,7 @@ export default function AdminDashboardClient({
       setDb({ ...db, posts: result.posts });
       setEditingPost(null);
       setPostDirty(false);
+      void triggerSiteRevalidate();
 
       if (result.post.status === 'published' && notifySubscribersOnPublish) {
         const freshToken = (await user?.getIdToken()) || authToken;
@@ -635,6 +705,7 @@ export default function AdminDashboardClient({
       console.error('[AdminDashboard] Save post error:', err);
       showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not save post.'), 'error');
     } finally {
+      savePostLockRef.current = false;
       setSavingPost(false);
     }
   };
@@ -646,6 +717,7 @@ export default function AdminDashboardClient({
     try {
       const nextPosts = await togglePostStatusInFirestore(post, db.posts);
       setDb({ ...db, posts: nextPosts });
+      void triggerSiteRevalidate();
       showNotice(
         nextStatus === 'published'
           ? `"${post.title}" is now Published.`
@@ -670,6 +742,7 @@ export default function AdminDashboardClient({
         try {
           const nextPosts = await deletePostFromFirestore(post.id, db.posts);
           setDb({ ...db, posts: nextPosts });
+          void triggerSiteRevalidate();
           if (editingPost?.id === post.id) {
             setEditingPost(null);
             setPostDirty(false);
@@ -699,6 +772,7 @@ export default function AdminDashboardClient({
           if (editingPost?.id === postId) {
             setEditingPost(res.post);
           }
+          void triggerSiteRevalidate();
           showNotice('Comment removed.');
         } catch (err) {
           console.error('[AdminDashboard] Delete comment error:', err);
@@ -724,6 +798,7 @@ export default function AdminDashboardClient({
     try {
       const res = await saveCategoryToFirestore(editingCategory, db.categories, db.posts);
       setDb({ ...db, categories: res.categories, posts: res.posts });
+      void triggerSiteRevalidate();
       setEditingCategory(null);
       setCustomGroupMode(false);
       showNotice('Category saved to Firestore!');
@@ -746,6 +821,7 @@ export default function AdminDashboardClient({
         try {
           const nextCategories = await deleteCategoryFromFirestore(cat.id, db.categories);
           setDb({ ...db, categories: nextCategories });
+          void triggerSiteRevalidate();
           showNotice('Category deleted from Firestore.');
         } catch (err) {
           console.error('[AdminDashboard] Delete category error:', err);
@@ -766,6 +842,7 @@ export default function AdminDashboardClient({
     try {
       const nextPosts = await renameTagInFirestore(renamingTag.oldTag, renamingTag.newTag, db.posts);
       setDb({ ...db, posts: nextPosts });
+      void triggerSiteRevalidate();
       setRenamingTag(null);
       showNotice('Tag renamed across all articles.');
     } catch (err) {
@@ -787,6 +864,7 @@ export default function AdminDashboardClient({
         try {
           const nextPosts = await deleteTagFromFirestore(tagName, db.posts);
           setDb({ ...db, posts: nextPosts });
+          void triggerSiteRevalidate();
           showNotice(`Removed tag "${tagName}".`);
         } catch (err) {
           console.error('[AdminDashboard] Delete tag error:', err);
@@ -803,6 +881,7 @@ export default function AdminDashboardClient({
       const res = await saveBannerAdToFirestore(ad, db.bannerAds || [], settingsDraft);
       setDb({ ...db, bannerAds: res.bannerAds, settings: res.settings });
       setSettingsDraft(res.settings);
+      void triggerSiteRevalidate();
       showNotice('Banner advertisement saved to Firestore!');
       return { ok: true };
     } catch (err) {
@@ -819,6 +898,7 @@ export default function AdminDashboardClient({
       const res = await toggleBannerAdInFirestore(id, enabled, db.bannerAds || [], settingsDraft);
       setDb({ ...db, bannerAds: res.bannerAds, settings: res.settings });
       setSettingsDraft(res.settings);
+      void triggerSiteRevalidate();
       showNotice(enabled ? 'Advertisement enabled on frontend.' : 'Advertisement disabled.');
     } catch (err) {
       console.error('[AdminDashboard] Toggle ad error:', err);
@@ -834,6 +914,7 @@ export default function AdminDashboardClient({
       if (editingPost?.id === post.id) {
         setEditingPost({ ...editingPost, adsEnabled });
       }
+      void triggerSiteRevalidate();
       showNotice(
         adsEnabled
           ? `Ads enabled for "${post.title}".`
@@ -853,6 +934,7 @@ export default function AdminDashboardClient({
       if (editingPage?.id === page.id) {
         setEditingPage({ ...editingPage, adsEnabled });
       }
+      void triggerSiteRevalidate();
       showNotice(
         adsEnabled
           ? `Ads enabled for "${page.title}".`
@@ -877,6 +959,7 @@ export default function AdminDashboardClient({
           const res = await deleteBannerAdFromFirestore(id, db.bannerAds || [], settingsDraft);
           setDb({ ...db, bannerAds: res.bannerAds, settings: res.settings });
           setSettingsDraft(res.settings);
+          void triggerSiteRevalidate();
           showNotice('Banner advertisement deleted.');
         } catch (err) {
           console.error('[AdminDashboard] Delete ad error:', err);
@@ -887,10 +970,20 @@ export default function AdminDashboardClient({
   };
 
   const saveAdsTxt = async (content: string) => {
-    if (!settingsDraft) return;
+    if (!settingsDraft || !db) return;
     try {
-      await saveSettingsToFirestore(settingsDraft, content);
+      const { settings: saved, skipped } = await patchSettingsInFirestore({}, settingsDraft, {
+        adsTxt: content,
+        currentAdsTxt: adsTxt,
+      });
+      if (skipped) {
+        showNotice('No changes to ads.txt.');
+        return;
+      }
+      setSettingsDraft(saved);
+      setDb({ ...db, settings: saved });
       setAdsTxt(content);
+      void triggerSiteRevalidate();
       showNotice('ads.txt saved in Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save ads.txt error:', err);
@@ -907,15 +1000,22 @@ export default function AdminDashboardClient({
     >
   ) => {
     if (!settingsDraft || !db) return;
-    const nextSettings: SiteSettings = {
-      ...settingsDraft,
-      ...colors,
-      layout,
+    const preservedLayout: LayoutSettings = {
+      ...layout,
+      ...(settingsDraft.layout?.navManaged ? { navManaged: true } : {}),
     };
     try {
-      const saved = await saveSettingsToFirestore(nextSettings, adsTxt);
+      const { settings: saved, skipped } = await patchSettingsInFirestore(
+        { ...colors, layout: preservedLayout },
+        settingsDraft
+      );
+      if (skipped) {
+        showNotice('No layout or color changes to save.');
+        return;
+      }
       setSettingsDraft(saved);
       setDb({ ...db, settings: saved });
+      void triggerSiteRevalidate();
       showNotice('Website layout & design saved to Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save layout error:', err);
@@ -936,13 +1036,17 @@ export default function AdminDashboardClient({
       destructive: false,
       action: async () => {
         try {
-          const resetSettings: SiteSettings = {
-            ...settingsDraft,
-            layout: CLIENT_DEFAULT_LAYOUT,
+          const resetLayout: LayoutSettings = {
+            ...CLIENT_DEFAULT_LAYOUT,
+            ...(settingsDraft.layout?.navManaged ? { navManaged: true } : {}),
           };
-          const saved = await saveSettingsToFirestore(resetSettings, adsTxt);
+          const { settings: saved } = await patchSettingsInFirestore(
+            { layout: resetLayout },
+            settingsDraft
+          );
           setDb({ ...db, settings: saved });
           setSettingsDraft(saved);
+          void triggerSiteRevalidate();
           showNotice('Layout restored to defaults.');
         } catch (err) {
           console.error('[AdminDashboard] Reset layout error:', err);
@@ -955,20 +1059,21 @@ export default function AdminDashboardClient({
   const toggleGlobalAds = async (enabled: boolean) => {
     if (!settingsDraft || !db) return;
     const baseSections = settingsDraft.layout?.sections || CLIENT_DEFAULT_LAYOUT.sections;
-    const nextSettings: SiteSettings = {
-      ...settingsDraft,
-      layout: {
-        ...(settingsDraft.layout || CLIENT_DEFAULT_LAYOUT),
-        sections: {
-          ...baseSections,
-          adsEnabled: enabled,
-        },
+    const nextLayout: LayoutSettings = {
+      ...(settingsDraft.layout || CLIENT_DEFAULT_LAYOUT),
+      sections: {
+        ...baseSections,
+        adsEnabled: enabled,
       },
     };
     try {
-      const saved = await saveSettingsToFirestore(nextSettings, adsTxt);
+      const { settings: saved } = await patchSettingsInFirestore(
+        { layout: nextLayout },
+        settingsDraft
+      );
       setDb({ ...db, settings: saved });
       setSettingsDraft(saved);
+      void triggerSiteRevalidate();
       showNotice(enabled ? 'Global advertisements enabled.' : 'Global advertisements paused.');
     } catch (err) {
       console.error('[AdminDashboard] Toggle global ads error:', err);
@@ -989,6 +1094,7 @@ export default function AdminDashboardClient({
       const nextPages = await savePageToFirestore(editingPage, db.pages, settingsDraft);
       setDb({ ...db, pages: nextPages });
       setEditingPage(null);
+      void triggerSiteRevalidate();
       showNotice('Page saved to Firestore!');
     } catch (err) {
       console.error('[AdminDashboard] Save page error:', err);
@@ -1009,6 +1115,7 @@ export default function AdminDashboardClient({
         try {
           const nextPages = await deletePageFromFirestore(pg, db.pages);
           setDb({ ...db, pages: nextPages });
+          void triggerSiteRevalidate();
           showNotice('Page deleted.');
         } catch (err) {
           console.error('[AdminDashboard] Delete page error:', err);
@@ -1075,19 +1182,33 @@ export default function AdminDashboardClient({
   };
 
   // --- SETTINGS & MENUS HANDLERS ---
-  const savePartialSettings = async (updates: Partial<SiteSettings>) => {
-    if (!settingsDraft || !db) return;
-    const merged: SiteSettings = { ...settingsDraft, ...updates };
+  const savePartialSettings = async (
+    updates: Partial<SiteSettings>,
+    options?: { successMessage?: string }
+  ): Promise<boolean> => {
+    if (!settingsDraft || !db || saveSettingsLockRef.current) return false;
+    saveSettingsLockRef.current = true;
     setSavingSettings(true);
     try {
-      const saved = await saveSettingsToFirestore(merged, adsTxt);
+      const { settings: saved, skipped } = await patchSettingsInFirestore(updates, settingsDraft);
+      if (skipped) {
+        showNotice('No changes to save.');
+        return true;
+      }
       setSettingsDraft(saved);
       setDb({ ...db, settings: saved });
-      showNotice('Settings saved to Firestore!');
+      if (updates.navLinks) {
+        broadcastNavUpdate(saved.navLinks);
+      }
+      void triggerSiteRevalidate();
+      showNotice(options?.successMessage || 'Settings saved to Firestore!');
+      return true;
     } catch (err) {
       console.error('[AdminDashboard] Save settings error:', err);
       showNotice(getFriendlyFirestoreErrorMessage(err, 'Failed to save settings.'), 'error');
+      return false;
     } finally {
+      saveSettingsLockRef.current = false;
       setSavingSettings(false);
     }
   };
@@ -2518,7 +2639,10 @@ export default function AdminDashboardClient({
               {tab === 'menus' && (
                 <MenusManagerPanel
                   settings={settingsDraft}
+                  categories={db.categories}
+                  pages={db.pages}
                   onSaveMenus={savePartialSettings}
+                  onNotice={showNotice}
                 />
               )}
 

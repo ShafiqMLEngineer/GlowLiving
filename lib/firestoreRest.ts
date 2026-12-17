@@ -26,7 +26,65 @@ interface FirestoreDocument {
   fields?: Record<string, FirestoreValue>;
 }
 
+export interface PublicFirestoreState {
+  seeded: boolean;
+  hasRemoteData: boolean;
+  settings?: SiteSettings & { adsTxt?: string };
+  categories: CategoryItem[];
+  posts: PostItem[];
+  pages: PageItem[];
+  bannerAds: BannerAdItem[];
+}
+
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
+const PUBLIC_STATE_TTL_MS = 30_000;
+const COMMENTS_TTL_MS = 10_000;
+const FETCH_TIMEOUT_MS = 8_000;
+
+interface FirestoreRestCacheStore {
+  publicState: { value: PublicFirestoreState | null; expiresAt: number } | null;
+  inFlightPublicState: Promise<PublicFirestoreState | null> | null;
+  generation: number;
+  comments: Map<string, { value: PostComment[]; expiresAt: number }>;
+  inFlightComments: Map<string, Promise<PostComment[]>>;
+}
+
+const globalForFirestoreCache = globalThis as unknown as {
+  __bbFirestoreRestCache?: FirestoreRestCacheStore;
+};
+
+function getCacheStore(): FirestoreRestCacheStore {
+  if (!globalForFirestoreCache.__bbFirestoreRestCache) {
+    globalForFirestoreCache.__bbFirestoreRestCache = {
+      publicState: null,
+      inFlightPublicState: null,
+      generation: 0,
+      comments: new Map(),
+      inFlightComments: new Map(),
+    };
+  }
+  return globalForFirestoreCache.__bbFirestoreRestCache;
+}
+
+export function invalidatePublicFirestoreCache(): void {
+  const store = getCacheStore();
+  store.generation += 1;
+  store.publicState = null;
+  store.inFlightPublicState = null;
+  store.comments.clear();
+  store.inFlightComments.clear();
+}
+
+export function invalidatePostCommentsCache(postId?: string): void {
+  const store = getCacheStore();
+  if (postId) {
+    store.comments.delete(postId);
+    store.inFlightComments.delete(postId);
+  } else {
+    store.comments.clear();
+    store.inFlightComments.clear();
+  }
+}
 
 function decodeValue(val: FirestoreValue | undefined): unknown {
   if (!val) return undefined;
@@ -63,9 +121,19 @@ function decodeDocument<T>(docObj: FirestoreDocument): T {
   return out as T;
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, cache: 'no-store', signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getDocRest<T>(docPath: string): Promise<T | null> {
   const url = `${FIRESTORE_BASE}/${docPath}?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-  const res = await fetch(url, { cache: 'no-store' });
+  const res = await fetchWithTimeout(url, { method: 'GET' });
   if (res.status === 404 || !res.ok) return null;
   const data = (await res.json()) as FirestoreDocument;
   if (!data.fields) return null;
@@ -74,11 +142,10 @@ async function getDocRest<T>(docPath: string): Promise<T | null> {
 
 async function runQueryRest<T>(structuredQuery: Record<string, unknown>): Promise<T[]> {
   const url = `${FIRESTORE_BASE}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ structuredQuery }),
-    cache: 'no-store',
   });
   if (!res.ok) return [];
   const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
@@ -91,15 +158,7 @@ async function runQueryRest<T>(structuredQuery: Record<string, unknown>): Promis
   return results;
 }
 
-export async function fetchPublicFirestoreState(): Promise<{
-  seeded: boolean;
-  hasRemoteData: boolean;
-  settings?: SiteSettings & { adsTxt?: string };
-  categories: CategoryItem[];
-  posts: PostItem[];
-  pages: PageItem[];
-  bannerAds: BannerAdItem[];
-} | null> {
+async function loadPublicFirestoreStateUncached(): Promise<PublicFirestoreState | null> {
   try {
     const [settingsDoc, categories, posts, pages, bannerAds] = await Promise.all([
       getDocRest<SiteSettings & { adsTxt?: string }>('settings/site'),
@@ -165,27 +224,90 @@ export async function fetchPublicFirestoreState(): Promise<{
   }
 }
 
-export async function fetchPostCommentsRest(postId: string): Promise<PostComment[]> {
-  try {
-    const url = `${FIRESTORE_BASE}/posts/${encodeURIComponent(postId)}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: 'comments' }],
-          orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'ASCENDING' }],
-          limit: 50,
-        },
-      }),
-      cache: 'no-store',
+/**
+ * Fetches public Firestore collections with a short server-side TTL cache and
+ * in-flight promise coalescing so concurrent layout/page/metadata calls share
+ * one round-trip and subsequent navigations respond instantly.
+ */
+export async function fetchPublicFirestoreState(): Promise<PublicFirestoreState | null> {
+  const store = getCacheStore();
+  const now = Date.now();
+  if (store.publicState && store.publicState.expiresAt > now) {
+    return store.publicState.value;
+  }
+  if (store.inFlightPublicState) {
+    return store.inFlightPublicState;
+  }
+
+  const requestGen = store.generation;
+  const promise = loadPublicFirestoreStateUncached()
+    .then((result) => {
+      if (store.generation === requestGen && result !== null) {
+        store.publicState = {
+          value: result,
+          expiresAt: Date.now() + PUBLIC_STATE_TTL_MS,
+        };
+      }
+      return result;
+    })
+    .finally(() => {
+      if (store.inFlightPublicState === promise) {
+        store.inFlightPublicState = null;
+      }
     });
-    if (!res.ok) return [];
-    const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
-    return rows
-      .filter((r) => Boolean(r.document?.fields))
-      .map((r) => decodeDocument<PostComment>(r.document!));
-  } catch {
+
+  store.inFlightPublicState = promise;
+  return promise;
+}
+
+export async function fetchPostCommentsRest(postId: string): Promise<PostComment[]> {
+  if (!postId || !/^[a-zA-Z0-9_-]{1,128}$/.test(postId)) {
     return [];
   }
+  const store = getCacheStore();
+  const now = Date.now();
+  const cached = store.comments.get(postId);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const pending = store.inFlightComments.get(postId);
+  if (pending) {
+    return pending;
+  }
+
+  const requestGen = store.generation;
+  const promise = (async (): Promise<PostComment[]> => {
+    try {
+      const url = `${FIRESTORE_BASE}/posts/${encodeURIComponent(postId)}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+      const res = await fetchWithTimeout(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'comments' }],
+            orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'ASCENDING' }],
+            limit: 50,
+          },
+        }),
+      });
+      if (!res.ok) return [];
+      const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
+      const list = rows
+        .filter((r) => Boolean(r.document?.fields))
+        .map((r) => decodeDocument<PostComment>(r.document!));
+      if (store.generation === requestGen) {
+        store.comments.set(postId, { value: list, expiresAt: Date.now() + COMMENTS_TTL_MS });
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  })().finally(() => {
+    if (store.inFlightComments.get(postId) === promise) {
+      store.inFlightComments.delete(postId);
+    }
+  });
+
+  store.inFlightComments.set(postId, promise);
+  return promise;
 }

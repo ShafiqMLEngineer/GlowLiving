@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import AdSlot from '@/components/AdSlot';
 import NewsletterBox from '@/components/NewsletterBox';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { BannerAdItem, CategoryItem, PostItem, SiteSettings } from '@/types/blog';
 
 interface SidebarProps {
@@ -53,9 +54,13 @@ export default function Sidebar({
           className="rounded-xl p-6 text-center shadow-[0_8px_22px_rgba(43,43,43,0.05)]"
         >
           <img
-            src={settings.authorAvatar || '/images/bloom_author_portrait_1797197932818.jpg'}
+            src={getOptimizedCloudinaryUrl(
+              settings.authorAvatar || '/images/bloom_author_portrait_1797197932818.jpg',
+              { width: 200 }
+            )}
             alt={settings.authorName}
             loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-24 h-24 rounded-full object-cover mx-auto mb-3"
           />
@@ -109,9 +114,10 @@ export default function Sidebar({
                 className="flex items-center gap-3 text-left group"
               >
                 <img
-                  src={post.imageUrl}
+                  src={getOptimizedCloudinaryUrl(post.imageUrl, { width: 140 })}
                   alt={post.title}
                   loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-14 h-14 rounded-xl object-cover shrink-0"
                 />
@@ -144,9 +150,10 @@ export default function Sidebar({
                 className="aspect-square rounded-lg overflow-hidden block hover:opacity-90 transition-opacity"
               >
                 <img
-                  src={src}
+                  src={getOptimizedCloudinaryUrl(src, { width: 240 })}
                   alt="Instagram gallery preview"
                   loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />

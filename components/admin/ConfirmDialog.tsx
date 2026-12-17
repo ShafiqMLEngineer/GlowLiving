@@ -31,7 +31,7 @@ export default function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/45 p-4"
     >
       <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-[0_20px_50px_rgba(43,43,43,0.2)] border border-[#2B2B2B]/10">
         <div className="flex items-start justify-between gap-3 mb-3">

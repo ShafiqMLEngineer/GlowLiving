@@ -32,6 +32,13 @@
 }
 
 /* Smooth static shell without layout-shifting opacity keyframes */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
 .bb-prose {
   overflow-wrap: break-word;

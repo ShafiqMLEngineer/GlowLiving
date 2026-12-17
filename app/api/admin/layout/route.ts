@@ -21,6 +21,7 @@ export async function PUT(req: NextRequest) {
         ...DEFAULT_LAYOUT_SETTINGS,
         sections: { ...DEFAULT_LAYOUT_SETTINGS.sections },
         homepageOrder: [...DEFAULT_LAYOUT_SETTINGS.homepageOrder],
+        ...(db.settings.layout?.navManaged ? { navManaged: true } : {}),
       };
     } else if (body.layout) {
       db.settings.layout = {

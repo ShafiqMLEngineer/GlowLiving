@@ -1,6 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
 import AdSlot from '@/components/AdSlot';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
+import { getPageHref, isExternalNavUrl, sanitizeNavHref } from '@/lib/navUtils';
 import { BannerAdItem, PageItem, PostItem, SiteSettings } from '@/types/blog';
 
 interface SiteFooterProps {
@@ -50,8 +52,10 @@ export default function SiteFooter({
             <div className="flex items-center gap-3 mb-2.5">
               {settings.logoUrl ? (
                 <img
-                  src={settings.logoUrl}
+                  src={getOptimizedCloudinaryUrl(settings.logoUrl, { width: 280 })}
                   alt={settings.siteTitle}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   style={{
                     height: `${Math.min(settings.logoSize ?? 56, 68)}px`,
@@ -76,41 +80,38 @@ export default function SiteFooter({
               {footerPages.map((pg) => (
                 <li key={pg.id}>
                   <Link
-                    href={
-                      pg.slug === 'about' ||
-                      pg.slug === 'contact' ||
-                      pg.slug === 'privacy-policy' ||
-                      pg.slug === 'disclaimer'
-                        ? `/${pg.slug}`
-                        : `/p/${pg.slug}`
-                    }
+                    href={getPageHref(pg.slug)}
                     className="hover:text-[#8A9A8B] hover:underline transition-colors"
                   >
                     {pg.title}
                   </Link>
                 </li>
               ))}
-              {customFooterLinks.map((lnk) => (
-                <li key={lnk.id}>
-                  {lnk.openInNewTab ? (
-                    <a
-                      href={lnk.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hover:text-[#8A9A8B] hover:underline transition-colors"
-                    >
-                      {lnk.label}
-                    </a>
-                  ) : (
-                    <Link
-                      href={lnk.url}
-                      className="hover:text-[#8A9A8B] hover:underline transition-colors"
-                    >
-                      {lnk.label}
-                    </Link>
-                  )}
-                </li>
-              ))}
+              {customFooterLinks.map((lnk) => {
+                const href = sanitizeNavHref(lnk.url);
+                const external = lnk.openInNewTab || isExternalNavUrl(href);
+                return (
+                  <li key={lnk.id}>
+                    {external ? (
+                      <a
+                        href={href}
+                        target={lnk.openInNewTab ? '_blank' : undefined}
+                        rel={lnk.openInNewTab ? 'noopener noreferrer' : undefined}
+                        className="hover:text-[#8A9A8B] hover:underline transition-colors"
+                      >
+                        {lnk.label}
+                      </a>
+                    ) : (
+                      <Link
+                        href={href}
+                        className="hover:text-[#8A9A8B] hover:underline transition-colors"
+                      >
+                        {lnk.label}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
 
@@ -126,9 +127,10 @@ export default function SiteFooter({
                   className="aspect-square rounded-lg overflow-hidden block hover:opacity-90 transition-opacity"
                 >
                   <img
-                    src={item.src}
+                    src={getOptimizedCloudinaryUrl(item.src, { width: 240 })}
                     alt={item.alt}
                     loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />

@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { fetchPublicFirestoreState } from '@/lib/firestoreRest';
+import {
+  fetchPublicFirestoreState,
+  invalidatePublicFirestoreCache,
+} from '@/lib/firestoreRest';
 import {
   AdPlacement,
   BannerAdItem,
@@ -115,6 +118,7 @@ function normalizeLayout(rawLayout?: Partial<LayoutSettings>): LayoutSettings {
       rawLayout.postsPerPage <= 24
         ? rawLayout.postsPerPage
         : DEFAULT_LAYOUT_SETTINGS.postsPerPage,
+    ...(rawLayout?.navManaged ? { navManaged: true } : {}),
   };
 }
 
@@ -194,16 +198,36 @@ export function normalizeDb(raw: BlogDatabase): BlogDatabase {
   };
 }
 
+let cachedLocalSeed: { mtimeMs: number; db: BlogDatabase } | null = null;
+let cachedNormalizedRemote: {
+  source: NonNullable<Awaited<ReturnType<typeof fetchPublicFirestoreState>>>;
+  db: BlogDatabase;
+} | null = null;
+
+export function invalidateLocalDbCache(): void {
+  cachedLocalSeed = null;
+  cachedNormalizedRemote = null;
+}
+
 export async function readLocalSeedDb(): Promise<BlogDatabase> {
+  const stat = await fs.promises.stat(DB_PATH);
+  if (cachedLocalSeed && cachedLocalSeed.mtimeMs === stat.mtimeMs) {
+    return cachedLocalSeed.db;
+  }
   const raw = await fs.promises.readFile(DB_PATH, 'utf8');
-  return normalizeDb(JSON.parse(raw) as BlogDatabase);
+  const parsed = normalizeDb(JSON.parse(raw) as BlogDatabase);
+  cachedLocalSeed = { mtimeMs: stat.mtimeMs, db: parsed };
+  return parsed;
 }
 
 export async function readDb(): Promise<BlogDatabase> {
   const remote = await fetchPublicFirestoreState();
+  if (remote && cachedNormalizedRemote && cachedNormalizedRemote.source === remote) {
+    return cachedNormalizedRemote.db;
+  }
   if (remote?.seeded && remote.settings) {
     const { adsTxt: _omitAdsTxt, ...cleanSettings } = remote.settings;
-    return normalizeDb({
+    const normalized = normalizeDb({
       settings: cleanSettings,
       categories: remote.categories,
       posts: remote.posts,
@@ -212,6 +236,8 @@ export async function readDb(): Promise<BlogDatabase> {
       contactMessages: [],
       newsletterSubscribers: [],
     });
+    cachedNormalizedRemote = { source: remote, db: normalized };
+    return normalized;
   }
   if (remote?.hasRemoteData) {
     const localSeed = await readLocalSeedDb();
@@ -221,7 +247,7 @@ export async function readDb(): Promise<BlogDatabase> {
           return rest;
         })()
       : undefined;
-    return normalizeDb({
+    const normalized = normalizeDb({
       settings: cleanRemoteSettings
         ? { ...localSeed.settings, ...cleanRemoteSettings }
         : localSeed.settings,
@@ -232,6 +258,8 @@ export async function readDb(): Promise<BlogDatabase> {
       contactMessages: [],
       newsletterSubscribers: [],
     });
+    cachedNormalizedRemote = { source: remote, db: normalized };
+    return normalized;
   }
   return readLocalSeedDb();
 }
@@ -248,6 +276,8 @@ export async function writeDb(db: BlogDatabase): Promise<void> {
     );
     await fs.promises.writeFile(tmpPath, JSON.stringify(normalized, null, 2), 'utf8');
     await fs.promises.rename(tmpPath, DB_PATH);
+    invalidateLocalDbCache();
+    invalidatePublicFirestoreCache();
   });
   writeQueue = task.catch(() => {});
   return task;
@@ -271,6 +301,29 @@ export async function writeAdsTxt(content: string): Promise<void> {
     await fs.promises.mkdir(publicDir, { recursive: true });
   }
   await fs.promises.writeFile(ADS_TXT_PATH, content, 'utf8');
+}
+
+/**
+ * Strips heavy article body HTML and comments before passing post lists into
+ * Client Components (header search, home feed, sidebars) so large articles are
+ * not serialized repeatedly in the RSC payload of every route.
+ */
+export function slimPostsForClient(posts: PostItem[]): PostItem[] {
+  return posts.map((post) => ({
+    ...post,
+    content: '',
+    comments: [],
+  }));
+}
+
+/**
+ * Strips full page body HTML before passing pages into navigation/footer chrome.
+ */
+export function slimPagesForNav(pages: PageItem[]): PageItem[] {
+  return pages.map((page) => ({
+    ...page,
+    content: '',
+  }));
 }
 
 export function getPublishedPosts(posts: PostItem[]): PostItem[] {

@@ -36,8 +36,12 @@ export async function POST(req: NextRequest) {
       body: text,
     };
 
-    db.posts[postIndex].comments = [...(db.posts[postIndex].comments || []), newComment];
-    await writeDb(db);
+    const updatedPosts = db.posts.map((p, idx) =>
+      idx === postIndex
+        ? { ...p, comments: [...(p.comments || []), newComment] }
+        : p
+    );
+    await writeDb({ ...db, posts: updatedPosts });
 
     return NextResponse.json({ comment: newComment }, { status: 201 });
   } catch {

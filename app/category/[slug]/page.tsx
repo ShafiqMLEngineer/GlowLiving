@@ -9,8 +9,10 @@ import {
   getPostsByGroup,
   getPublishedPosts,
   readDb,
+  slimPostsForClient,
   slugify,
 } from '@/lib/db';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -98,8 +100,9 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
             {matchedCat?.imageUrl && (
               <div className="w-full h-44 sm:h-52 overflow-hidden rounded-xl mt-4 bg-[#FFF0F5]">
                 <img
-                  src={matchedCat.imageUrl}
+                  src={getOptimizedCloudinaryUrl(matchedCat.imageUrl, { width: 1000 })}
                   alt={headingTitle}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-center block"
                 />
@@ -136,9 +139,10 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
                       className="w-full h-[200px] sm:w-[260px] sm:h-[216px] overflow-hidden shrink-0 block bg-[#FFF0F5]"
                     >
                       <img
-                        src={post.imageUrl}
+                        src={getOptimizedCloudinaryUrl(post.imageUrl, { width: 520 })}
                         alt={post.title}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover object-center block"
                       />
@@ -183,7 +187,7 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
           <Sidebar
             settings={db.settings}
             categories={categories}
-            popularPosts={publishedPosts}
+            popularPosts={slimPostsForClient(publishedPosts.slice(0, 4))}
             galleryImages={galleryImages}
             bannerAds={activeBannerAds}
           />

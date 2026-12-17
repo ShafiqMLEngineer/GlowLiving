@@ -5,6 +5,7 @@ import EditorialAdBody from '@/components/EditorialAdBody';
 import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
 import Sidebar from '@/components/Sidebar';
 import ContactFormClient from '@/components/ContactFormClient';
+import { slimPostsForClient } from '@/lib/db';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
 import { BannerAdItem, CategoryItem, PageItem, PostItem, SiteSettings } from '@/types/blog';
 
@@ -27,6 +28,7 @@ export default function StaticPageView({
 }: StaticPageViewProps) {
   const safeContent = sanitizeEditorialHtml(page.content);
   const publishedPosts = posts.filter((p) => p.status !== 'draft');
+  const sidebarPopularPosts = slimPostsForClient(publishedPosts.slice(0, 4));
   const galleryImages = publishedPosts.slice(0, 6).map((p) => p.imageUrl);
   const sections = settings.layout?.sections;
   const showSidebar = sections?.sidebar ?? true;
@@ -90,7 +92,7 @@ export default function StaticPageView({
           <Sidebar
             settings={settings}
             categories={categories}
-            popularPosts={publishedPosts}
+            popularPosts={sidebarPopularPosts}
             galleryImages={galleryImages}
             bannerAds={bannerAds}
             targetType="page"

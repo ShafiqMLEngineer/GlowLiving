@@ -85,6 +85,7 @@ export interface LayoutSettings {
   sidebarPopularTitle: string;
   sidebarCategoriesTitle: string;
   postsPerPage: number;
+  navManaged?: boolean;
 }
 
 export interface SiteSettings {
@@ -112,6 +113,7 @@ export interface SiteSettings {
   blushBadgeBg: string;
   footerCopyright?: string;
   navLinks?: NavLinkItem[];
+  navManaged?: boolean;
   footerLinks?: NavLinkItem[];
   layout?: LayoutSettings;
   banner1: FeaturedBanner;

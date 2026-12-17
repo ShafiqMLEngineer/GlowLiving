@@ -1,7 +1,13 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import './globals.css';
-import { getActiveBannerAds, getPublishedPosts, readDb } from '@/lib/db';
+import {
+  getActiveBannerAds,
+  getPublishedPosts,
+  readDb,
+  slimPagesForNav,
+  slimPostsForClient,
+} from '@/lib/db';
 import { AdSlotProvider } from '@/components/AdSlot';
 import { FirebaseProvider } from '@/lib/firebaseProvider';
 import SiteHeader from '@/components/SiteHeader';
@@ -56,6 +62,8 @@ export default async function RootLayout({
 }>) {
   const db = await readDb();
   const publishedPosts = getPublishedPosts(db.posts);
+  const slimPosts = slimPostsForClient(publishedPosts);
+  const slimPages = slimPagesForNav(db.pages);
   const activeBannerAds = getActiveBannerAds(db.bannerAds);
   const baseUrl =
     process.env.NEXT_PUBLIC_SITE_URL ||
@@ -91,6 +99,7 @@ export default async function RootLayout({
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://res.cloudinary.com" crossOrigin="anonymous" />
         <link
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Poppins:wght@400;500;600&display=swap"
@@ -112,14 +121,14 @@ export default async function RootLayout({
             <SiteHeader
               settings={db.settings}
               categories={db.categories}
-              posts={publishedPosts}
-              pages={db.pages}
+              posts={slimPosts}
+              pages={slimPages}
             />
             <RouteTransitionShell>{children}</RouteTransitionShell>
             <SiteFooter
               settings={db.settings}
-              posts={publishedPosts}
-              pages={db.pages}
+              posts={slimPosts}
+              pages={slimPages}
               bannerAds={activeBannerAds}
             />
             <CookieConsent />

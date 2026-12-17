@@ -9,7 +9,14 @@ import Sidebar from '@/components/Sidebar';
 import PostInteractionBar from '@/components/PostInteractionBar';
 import PostComments from '@/components/PostComments';
 import { isAuthenticatedServerCookies } from '@/lib/auth';
-import { getActiveBannerAds, getCategoryCounts, getPublishedPosts, readDb } from '@/lib/db';
+import {
+  getActiveBannerAds,
+  getCategoryCounts,
+  getPublishedPosts,
+  readDb,
+  slimPostsForClient,
+} from '@/lib/db';
+import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { fetchPostCommentsRest } from '@/lib/firestoreRest';
 import { buildArticleToc } from '@/lib/sanitize';
 
@@ -208,11 +215,13 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
 
           <ArticleLightboxRegion postTitle={post.title}>
             <img
-              src={post.imageUrl}
+              src={getOptimizedCloudinaryUrl(post.imageUrl, { width: 1200 })}
               data-original-src={post.imageUrl}
               data-lightbox-image="true"
               tabIndex={0}
               alt={post.title}
+              fetchPriority="high"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-full h-[260px] sm:h-[360px] object-cover rounded-xl mb-6"
             />
@@ -276,9 +285,13 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
             className="rounded-xl p-5 flex flex-col sm:flex-row items-center sm:items-start gap-4 mb-8"
           >
             <img
-              src={db.settings.authorAvatar || '/images/bloom_author_portrait_1797197932818.jpg'}
+              src={getOptimizedCloudinaryUrl(
+                db.settings.authorAvatar || '/images/bloom_author_portrait_1797197932818.jpg',
+                { width: 160 }
+              )}
               alt={db.settings.authorName}
               loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-16 h-16 rounded-full object-cover shrink-0"
             />
@@ -306,9 +319,10 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
                   >
                     <div className="w-full h-28 overflow-hidden shrink-0 bg-[#FFF0F5]">
                       <img
-                        src={rel.imageUrl}
+                        src={getOptimizedCloudinaryUrl(rel.imageUrl, { width: 440 })}
                         alt={rel.title}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover object-center block"
                       />
@@ -341,7 +355,7 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
           <Sidebar
             settings={db.settings}
             categories={categories}
-            popularPosts={publishedPosts}
+            popularPosts={slimPostsForClient(publishedPosts.slice(0, 4))}
             galleryImages={galleryImages}
             bannerAds={activeBannerAds}
             targetType="post"
