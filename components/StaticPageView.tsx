@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import AdSlot from '@/components/AdSlot';
 import EditorialAdBody from '@/components/EditorialAdBody';
+import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
 import Sidebar from '@/components/Sidebar';
 import ContactFormClient from '@/components/ContactFormClient';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
@@ -67,13 +68,15 @@ export default function StaticPageView({
             <p className="text-sm text-[#6B6266] mb-6">{page.subtitle}</p>
           )}
 
-          <EditorialAdBody
-            html={safeContent}
-            bannerAds={bannerAds}
-            adsEnabled={adsEnabled}
-            targetType="page"
-            targetId={page.id}
-          />
+          <ArticleLightboxRegion postTitle={page.title}>
+            <EditorialAdBody
+              html={safeContent}
+              bannerAds={bannerAds}
+              adsEnabled={adsEnabled}
+              targetType="page"
+              targetId={page.id}
+            />
+          </ArticleLightboxRegion>
 
           {showContactForm && (
             <ContactFormClient

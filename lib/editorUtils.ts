@@ -1,0 +1,248 @@
+export interface FontFamilyOption {
+  label: string;
+  value: string;
+}
+
+export const FONT_FAMILY_OPTIONS: FontFamilyOption[] = [
+  { label: 'Default', value: '' },
+  { label: 'Poppins', value: "'Poppins', system-ui, sans-serif" },
+  { label: 'Playfair Display', value: "'Playfair Display', Georgia, serif" },
+  { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
+  { label: 'Georgia', value: 'Georgia, Cambria, serif' },
+  { label: 'Times New Roman', value: "'Times New Roman', Times, serif" },
+  { label: 'Verdana', value: 'Verdana, Geneva, sans-serif' },
+  { label: 'Tahoma', value: 'Tahoma, Geneva, sans-serif' },
+  { label: 'Trebuchet MS', value: "'Trebuchet MS', Helvetica, sans-serif" },
+  { label: 'Courier New', value: "'Courier New', Courier, monospace" },
+  { label: 'System UI', value: 'system-ui, -apple-system, sans-serif' },
+];
+
+export const FONT_SIZE_PRESETS: number[] = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48];
+
+export const TEXT_COLOR_PRESETS: string[] = [
+  '#2B2B2B',
+  '#000000',
+  '#5A5255',
+  '#6B6266',
+  '#8A9A8B',
+  '#5E6E5F',
+  '#C26D8A',
+  '#9E3A5E',
+  '#B45309',
+  '#1D4ED8',
+  '#047857',
+  '#7C3AED',
+  '#DC2626',
+  '#FFFFFF',
+];
+
+export const HIGHLIGHT_COLOR_PRESETS: string[] = [
+  '#FFF3B0',
+  '#FCE4EC',
+  '#E6F4EA',
+  '#E0F2FE',
+  '#FEF3C7',
+  '#F3E8FF',
+  '#FFE4E6',
+  '#F3F4F6',
+  '#D1FAE5',
+  '#FFEDD5',
+];
+
+export const SPECIAL_CHARACTERS: { char: string; label: string }[] = [
+  { char: '—', label: 'Em dash' },
+  { char: '–', label: 'En dash' },
+  { char: '…', label: 'Ellipsis' },
+  { char: '©', label: 'Copyright' },
+  { char: '®', label: 'Registered' },
+  { char: '™', label: 'Trademark' },
+  { char: '°', label: 'Degree' },
+  { char: '•', label: 'Bullet' },
+  { char: '·', label: 'Middle dot' },
+  { char: '✓', label: 'Check mark' },
+  { char: '★', label: 'Star' },
+  { char: '♥', label: 'Heart' },
+  { char: '→', label: 'Right arrow' },
+  { char: '←', label: 'Left arrow' },
+  { char: '×', label: 'Multiply' },
+  { char: '÷', label: 'Divide' },
+  { char: '±', label: 'Plus-minus' },
+  { char: '€', label: 'Euro' },
+  { char: '£', label: 'Pound' },
+  { char: '¥', label: 'Yen' },
+  { char: '“', label: 'Left double quote' },
+  { char: '”', label: 'Right double quote' },
+  { char: '‘', label: 'Left single quote' },
+  { char: '’', label: 'Right single quote' },
+  { char: '§', label: 'Section' },
+  { char: '¶', label: 'Pilcrow' },
+  { char: '½', label: 'One half' },
+  { char: '¼', label: 'One quarter' },
+];
+
+export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
+export type ImageAlignment = 'left' | 'center' | 'right';
+export type BlockStyleTag = 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'blockquote' | 'pre';
+
+export const MIN_FONT_SIZE_PX = 8;
+export const MAX_FONT_SIZE_PX = 96;
+export const MIN_IMAGE_DIM_PX = 60;
+export const MAX_IMAGE_DIM_PX = 1600;
+
+export function isValidHexColor(raw: string): boolean {
+  const trimmed = (raw || '').trim();
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed);
+}
+
+export function normalizeHexColor(raw: string): string | null {
+  let trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith('#')) {
+    trimmed = `#${trimmed}`;
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/)!;
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+  return null;
+}
+
+export function clampFontSizePx(raw: unknown): number {
+  const num = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 10);
+  if (!Number.isFinite(num)) return 16;
+  return Math.max(MIN_FONT_SIZE_PX, Math.min(MAX_FONT_SIZE_PX, Math.round(num)));
+}
+
+export function clampImageDimension(raw: unknown, fallback = 400): number {
+  const num = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 10);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.max(MIN_IMAGE_DIM_PX, Math.min(MAX_IMAGE_DIM_PX, Math.round(num)));
+}
+
+export function computeResizedDimensions(params: {
+  startW: number;
+  startH: number;
+  dx: number;
+  dy: number;
+  corner: ResizeCorner;
+  lockAspect: boolean;
+  maxW?: number;
+  minW?: number;
+  minH?: number;
+}): { width: number; height: number } {
+  const safeStartW = Math.max(1, params.startW);
+  const safeStartH = Math.max(1, params.startH);
+  const minW = Math.max(MIN_IMAGE_DIM_PX, params.minW ?? MIN_IMAGE_DIM_PX);
+  const minH = Math.max(MIN_IMAGE_DIM_PX, params.minH ?? MIN_IMAGE_DIM_PX);
+  const maxW = Math.max(minW, Math.min(MAX_IMAGE_DIM_PX, params.maxW ?? MAX_IMAGE_DIM_PX));
+  const aspect = safeStartW / safeStartH;
+
+  const signX = params.corner === 'ne' || params.corner === 'se' ? 1 : -1;
+  const signY = params.corner === 'sw' || params.corner === 'se' ? 1 : -1;
+
+  const rawW = safeStartW + params.dx * signX;
+  const rawH = safeStartH + params.dy * signY;
+
+  if (!params.lockAspect) {
+    return {
+      width: Math.max(minW, Math.min(maxW, Math.round(rawW))),
+      height: Math.max(minH, Math.min(MAX_IMAGE_DIM_PX, Math.round(rawH))),
+    };
+  }
+
+  // Pick the axis with the larger relative pointer movement so dragging either direction feels natural
+  const relDx = Math.abs(params.dx) / safeStartW;
+  const relDy = Math.abs(params.dy) / safeStartH;
+  let targetW = relDx >= relDy ? rawW : rawH * aspect;
+
+  // Enforce width & height bounds while preserving exact aspect ratio
+  const minWForMinH = minH * aspect;
+  const maxWForMaxH = MAX_IMAGE_DIM_PX * aspect;
+  const effectiveMinW = Math.min(maxW, Math.max(minW, minWForMinH));
+  const effectiveMaxW = Math.max(effectiveMinW, Math.min(maxW, maxWForMaxH));
+
+  targetW = Math.max(effectiveMinW, Math.min(effectiveMaxW, targetW));
+  const width = Math.round(targetW);
+  const height = Math.max(minH, Math.round(width / aspect));
+
+  return { width, height };
+}
+
+export function decodeBasicHtmlEntities(text: string): string {
+  return (text || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&hellip;/gi, '…');
+}
+
+export function countWordsAndChars(html: string): { words: number; chars: number } {
+  if (!html) return { words: 0, chars: 0 };
+  const stripped = html
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<(?:br|hr)\s*\/?>/gi, ' ')
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote|pre|tr|td|th|figcaption|figure)>/gi, ' ')
+    .replace(/<[^>]+>/g, '');
+
+  const decoded = decodeBasicHtmlEntities(stripped)
+    .replace(/\u200B/g, '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!decoded) return { words: 0, chars: 0 };
+  const words = decoded.split(' ').filter(Boolean).length;
+  return { words, chars: decoded.length };
+}
+
+export function escapeHtmlText(text: string): string {
+  return (text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function escapeHtmlAttr(text: string): string {
+  return escapeHtmlText(text).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+export function buildResponsiveImageStyle(params: {
+  width: number;
+  height: number;
+  align?: ImageAlignment;
+  insideFigure?: boolean;
+}): string {
+  const w = clampImageDimension(params.width);
+  const h = clampImageDimension(params.height);
+  if (params.insideFigure) {
+    return `width: 100%; max-width: 100%; height: auto; aspect-ratio: ${w} / ${h}; display: block;`;
+  }
+  const align = params.align || 'center';
+  const margin =
+    align === 'left'
+      ? 'margin-left: 0; margin-right: auto;'
+      : align === 'right'
+        ? 'margin-left: auto; margin-right: 0;'
+        : 'margin-left: auto; margin-right: auto;';
+  return `width: ${w}px; max-width: 100%; height: auto; aspect-ratio: ${w} / ${h}; display: block; ${margin}`;
+}
+
+export function buildFigureStyle(width: number, align: ImageAlignment): string {
+  const w = clampImageDimension(width);
+  const margin =
+    align === 'left'
+      ? 'margin-left: 0; margin-right: auto; text-align: left;'
+      : align === 'right'
+        ? 'margin-left: auto; margin-right: 0; text-align: right;'
+        : 'margin-left: auto; margin-right: auto; text-align: center;';
+  return `width: ${w}px; max-width: 100%; ${margin}`;
+}

@@ -16,12 +16,53 @@ const KNOWN_INTERNAL_HOSTS = new Set([
   'www.glowlivingdecor.com',
 ]);
 
+const ALLOWED_INLINE_STYLE_PROPS = new Set([
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'color',
+  'background-color',
+  'background',
+  'text-align',
+  'text-decoration',
+  'line-height',
+  'letter-spacing',
+  'width',
+  'max-width',
+  'min-width',
+  'height',
+  'min-height',
+  'aspect-ratio',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'display',
+  'border',
+  'border-collapse',
+  'border-spacing',
+  'border-color',
+  'border-width',
+  'border-style',
+  'border-radius',
+  'vertical-align',
+]);
+
+const ALLOWED_DISPLAY_VALUES = new Set(['block', 'inline', 'inline-block', 'table', 'flex']);
+
+const SAFE_COLOR_VALUE_REGEX =
+  /^(transparent|inherit|currentcolor|#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}%?\s*(?:,\s*\d{1,3}%?\s*){2}(?:,\s*(?:0|1|0?\.\d+)\s*)?\)|rgba?\(\s*\d{1,3}%?\s+\d{1,3}%?\s+\d{1,3}%?(?:\s*\/\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\([^()]+\)|[a-z]{3,20})$/i;
+
 function getConfiguredInternalHosts(): Set<string> {
   const hosts = new Set(KNOWN_INTERNAL_HOSTS);
-  const candidates = [
-    process.env.NEXT_PUBLIC_SITE_URL,
-    process.env.APP_URL,
-  ];
+  const candidates = [process.env.NEXT_PUBLIC_SITE_URL, process.env.APP_URL];
   for (const candidate of candidates) {
     if (!candidate) continue;
     try {
@@ -84,19 +125,22 @@ function mergeRelTokens(existingRel: string): string {
 }
 
 /**
- * Ensures all external links in HTML content open in a new tab with
- * target="_blank" and rel="noopener noreferrer", while preserving internal links.
+ * Ensures external links in HTML content open in a new tab with
+ * target="_blank" and rel="noopener noreferrer", while preserving internal links
+ * and respecting explicit `data-same-tab="true"` links created in the editor.
  */
 export function enforceExternalLinks(html: string, internalHostOverride?: string): string {
   if (!html) return '';
   return html.replace(/<a\b([^>]*)>/gi, (fullMatch, attrs: string) => {
-    const hrefMatch = attrs.match(
-      /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
-    );
+    const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
     if (!hrefMatch) return fullMatch;
 
     const href = (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? '').trim();
     if (!isExternalHref(href, internalHostOverride)) {
+      return fullMatch;
+    }
+
+    if (/\bdata-same-tab\s*=\s*(?:"true"|'true'|true(?=\s|$))/i.test(attrs)) {
       return fullMatch;
     }
 
@@ -131,6 +175,8 @@ export function isSafeUrl(raw: string): boolean {
   if (!val) return false;
   if (val.startsWith('/') && !val.startsWith('//')) return true;
   if (val.startsWith('#')) return true;
+  const lower = val.toLowerCase();
+  if (lower.startsWith('mailto:') || lower.startsWith('tel:')) return true;
   try {
     const parsed = new URL(val);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -140,26 +186,181 @@ export function isSafeUrl(raw: string): boolean {
 }
 
 /**
- * Strips executable scripts, event-handler attributes, and unsafe URLs
- * from editorial HTML content while keeping clean prose tags intact and
- * ensuring external links open safely in a new tab.
+ * Sanitizes an inline CSS `style` attribute against a strict allowlist of
+ * editorial formatting properties while blocking CSS injection vectors.
+ */
+export function sanitizeInlineStyle(rawStyle: string): string {
+  if (!rawStyle) return '';
+  const decoded = rawStyle
+    .replace(/&quot;/gi, "'")
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+
+  const declarations = decoded.split(';');
+  const safeParts: string[] = [];
+
+  for (const decl of declarations) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!prop || !val) continue;
+    if (!ALLOWED_INLINE_STYLE_PROPS.has(prop)) continue;
+
+    // Strip dangerous patterns, CSS escapes, and angle brackets/quotes that break attribute context
+    const lowerVal = val.toLowerCase();
+    if (
+      /url\s*\(/i.test(val) ||
+      /expression\s*\(/i.test(val) ||
+      /javascript\s*:/i.test(lowerVal) ||
+      /vbscript\s*:/i.test(lowerVal) ||
+      /data\s*:/i.test(lowerVal) ||
+      /@import/i.test(lowerVal) ||
+      /behavior\s*:/i.test(lowerVal) ||
+      /-moz-binding/i.test(lowerVal) ||
+      /[\\<>`"{}]/.test(val)
+    ) {
+      continue;
+    }
+
+    if (prop === 'display' && !ALLOWED_DISPLAY_VALUES.has(lowerVal)) {
+      continue;
+    }
+
+    if (
+      (prop === 'background' || prop === 'background-color' || prop === 'color') &&
+      !SAFE_COLOR_VALUE_REGEX.test(val)
+    ) {
+      continue;
+    }
+
+    safeParts.push(`${prop}: ${val}`);
+  }
+
+  return safeParts.join('; ');
+}
+
+function sanitizeTagAttributes(tagName: string, rawAttrs: string): string {
+  if (!rawAttrs) return '';
+  let attrs = rawAttrs;
+
+  // Remove inline event handlers (on*)
+  attrs = attrs.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+
+  // Remove editor-only transient attributes
+  attrs = attrs.replace(
+    /\s(?:contenteditable|data-editor-selected|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    ''
+  );
+  attrs = attrs.replace(/\scontenteditable(?=\s|\/|$)/gi, '');
+
+  // Validate URL-bearing attributes (href, src, data-original-src, poster)
+  attrs = attrs.replace(
+    /\s(href|src|data-original-src|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (_m, attrName: string, dq?: string, sq?: string, uq?: string) => {
+      const value = (dq ?? sq ?? uq ?? '').trim();
+      const lowerAttr = attrName.toLowerCase();
+      // Protocol-relative URLs allowed for external links (normalized by browser)
+      if (lowerAttr === 'href' && value.startsWith('//')) {
+        return ` ${lowerAttr}="${value.replace(/"/g, '&quot;')}"`;
+      }
+      if (!isSafeUrl(value)) {
+        if (lowerAttr === 'href') return ' href="#"';
+        return '';
+      }
+      // Disallow mailto/tel in image src
+      if ((lowerAttr === 'src' || lowerAttr === 'data-original-src') && /^(mailto:|tel:)/i.test(value)) {
+        return '';
+      }
+      return ` ${lowerAttr}="${value.replace(/"/g, '&quot;')}"`;
+    }
+  );
+
+  // Sanitize inline style attribute
+  attrs = attrs.replace(
+    /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+    (_m, dq?: string, sq?: string) => {
+      const cleaned = sanitizeInlineStyle(dq ?? sq ?? '');
+      return cleaned ? ` style="${cleaned}"` : '';
+    }
+  );
+
+  // Normalize data-align attribute strictly to left|center|right
+  attrs = attrs.replace(
+    /\sdata-align\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (_m, dq?: string, sq?: string, uq?: string) => {
+      const val = (dq ?? sq ?? uq ?? '').trim().toLowerCase();
+      if (val === 'left' || val === 'center' || val === 'right') {
+        return ` data-align="${val}"`;
+      }
+      return '';
+    }
+  );
+
+  // Drop empty class attributes if present
+  if (tagName === 'img') {
+    attrs = attrs.replace(/\sclass\s*=\s*(?:""|'')/gi, '');
+  }
+
+  return attrs;
+}
+
+const STRIP_WITH_CONTENT_TAGS = [
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'applet',
+  'svg',
+  'math',
+  'noscript',
+  'template',
+  'textarea',
+  'select',
+];
+
+const STRIP_SELF_OR_OPEN_TAGS = ['embed', 'link', 'meta', 'base', 'form', 'input', 'button', 'param', 'source'];
+
+/**
+ * Strips executable scripts, unsafe tags, event-handler attributes, disallowed CSS,
+ * and unsafe URLs from editorial HTML content while keeping safe rich-text formatting,
+ * tables, figures/captions, and resized images intact.
  */
 export function sanitizeEditorialHtml(html: string): string {
   if (!html) return '';
-  const cleaned = html
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<object[\s\S]*?>[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed[\s\S]*?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\s(href|src)\s*=\s*(["'])\s*(javascript:|data:|vbscript:)[\s\S]*?\2/gi, ' $1="#"');
+  let cleaned = html;
+
+  for (const tag of STRIP_WITH_CONTENT_TAGS) {
+    const paired = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'gi');
+    const stray = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'gi');
+    cleaned = cleaned.replace(paired, '').replace(stray, '');
+  }
+
+  for (const tag of STRIP_SELF_OR_OPEN_TAGS) {
+    const stray = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'gi');
+    cleaned = cleaned.replace(stray, '');
+  }
+
+  // Strip HTML comments (prevents conditional comment/obfuscation payloads)
+  cleaned = cleaned.replace(/<!--[\s\S]*?-->/g, '');
+
+  // Sanitize attributes on remaining opening tags
+  cleaned = cleaned.replace(/<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g, (_m, tagName: string, rawAttrs: string) => {
+    const isSelfClosing = /\/\s*$/.test(rawAttrs);
+    const body = isSelfClosing ? rawAttrs.replace(/\/\s*$/, '') : rawAttrs;
+    const safeAttrs = sanitizeTagAttributes(tagName.toLowerCase(), body);
+    return isSelfClosing ? `<${tagName}${safeAttrs} />` : `<${tagName}${safeAttrs}>`;
+  });
 
   return enforceExternalLinks(cleaned);
 }
 
 /**
  * Injects deterministic anchor IDs into <h2> elements and extracts
- * a Table of Contents list, matching Bloom & Blush's Auto TOC behavior.
+ * a Table of Contents list, matching Glow Living Decor's Auto TOC behavior.
  */
 export function buildArticleToc(rawHtml: string): {
   html: string;
@@ -191,7 +392,6 @@ export function buildArticleToc(rawHtml: string): {
     return `<h2 id="${id}"${cleanAttrs}>${inner}</h2>`;
   });
 
-  // Split before the second <h2> when available, or near the midpoint paragraph/block
   const secondH2Index = html.indexOf('<h2 id="toc-2"');
   if (secondH2Index > 0) {
     return {
@@ -218,8 +418,23 @@ interface TopLevelBoundaries {
 function scanTopLevelBoundaries(html: string): TopLevelBoundaries {
   const paragraphEnds: number[] = [];
   const blockEnds: number[] = [];
-  const containerTags = new Set(['blockquote', 'ul', 'ol', 'table', 'figure', 'div']);
-  const blockCloseTags = new Set(['p', 'h2', 'h3', 'h4', 'ul', 'ol', 'blockquote', 'figure', 'div']);
+  const containerTags = new Set(['blockquote', 'ul', 'ol', 'table', 'figure', 'div', 'pre']);
+  const blockCloseTags = new Set([
+    'p',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'ul',
+    'ol',
+    'blockquote',
+    'figure',
+    'div',
+    'table',
+    'pre',
+  ]);
   let depth = 0;
 
   const tagRegex = /<\/?([a-zA-Z0-9]+)\b[^>]*>/g;
@@ -228,8 +443,13 @@ function scanTopLevelBoundaries(html: string): TopLevelBoundaries {
     const rawTag = match[0];
     const tagName = match[1].toLowerCase();
     const isClosing = rawTag.startsWith('</');
-    const isSelfClosing = rawTag.endsWith('/>');
+    const isSelfClosing = rawTag.endsWith('/>') || tagName === 'hr' || tagName === 'br' || tagName === 'img';
     const endIdx = match.index + rawTag.length;
+
+    if (depth === 0 && tagName === 'hr') {
+      blockEnds.push(endIdx);
+      continue;
+    }
 
     if (!isClosing && !isSelfClosing && containerTags.has(tagName)) {
       depth += 1;
@@ -276,7 +496,6 @@ export function splitEditorialHtmlForAds(
 
   const { paragraphEnds, blockEnds } = scanTopLevelBoundaries(source);
 
-  // Determine exact middle split offset
   let middleIndex = -1;
   if (options.hasMiddleAd) {
     const secondH2 = source.indexOf('<h2 id="toc-2"');
@@ -293,7 +512,6 @@ export function splitEditorialHtmlForAds(
     }
   }
 
-  // Map requested paragraph indices to safe offsets (clamping if article is shorter)
   const splitMarkers = new Map<number, { afterParagraphs: number[]; isMiddle: boolean }>();
 
   const ensureMarker = (offset: number) => {
@@ -341,8 +559,6 @@ export function splitEditorialHtmlForAds(
     const marker = splitMarkers.get(offset)!;
     const chunk = source.slice(cursor, offset);
 
-    // Emit one segment per requested paragraph marker when multiple share the same clamped offset,
-    // keeping middle marker attached cleanly.
     if (marker.afterParagraphs.length === 0) {
       segments.push({
         html: chunk,

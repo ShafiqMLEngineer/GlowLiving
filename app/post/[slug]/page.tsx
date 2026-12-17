@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import AdSlot from '@/components/AdSlot';
 import EditorialAdBody from '@/components/EditorialAdBody';
+import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
 import Sidebar from '@/components/Sidebar';
 import PostInteractionBar from '@/components/PostInteractionBar';
 import PostComments from '@/components/PostComments';
@@ -205,38 +206,43 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
             By {post.author} · {post.publishedAt} · {post.readTime}
           </div>
 
-          <img
-            src={post.imageUrl}
-            alt={post.title}
-            referrerPolicy="no-referrer"
-            className="w-full h-[260px] sm:h-[360px] object-cover rounded-xl mb-6"
-          />
+          <ArticleLightboxRegion postTitle={post.title}>
+            <img
+              src={post.imageUrl}
+              data-original-src={post.imageUrl}
+              data-lightbox-image="true"
+              tabIndex={0}
+              alt={post.title}
+              referrerPolicy="no-referrer"
+              className="w-full h-[260px] sm:h-[360px] object-cover rounded-xl mb-6"
+            />
 
-          {/* Auto-Generated Table of Contents */}
-          {headings.length > 0 && (
-            <div style={{ backgroundColor: db.settings.blushBg }} className="rounded-xl p-5 mb-6">
-              <h2 className="font-display text-base font-semibold mb-2">In This Guide</h2>
-              <ul className="text-xs sm:text-sm space-y-1.5 text-[#2B2B2B] list-disc pl-5">
-                {headings.map((h, i) => (
-                  <li key={h.id}>
-                    <a href={`#${h.id}`} className="hover:underline">
-                      {String(i + 1).padStart(2, '0')}. {h.text}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            {/* Auto-Generated Table of Contents */}
+            {headings.length > 0 && (
+              <div style={{ backgroundColor: db.settings.blushBg }} className="rounded-xl p-5 mb-6">
+                <h2 className="font-display text-base font-semibold mb-2">In This Guide</h2>
+                <ul className="text-xs sm:text-sm space-y-1.5 text-[#2B2B2B] list-disc pl-5">
+                  {headings.map((h, i) => (
+                    <li key={h.id}>
+                      <a href={`#${h.id}`} className="hover:underline">
+                        {String(i + 1).padStart(2, '0')}. {h.text}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-          {/* Article Body + Targeted / Multi-Position Ads */}
-          <EditorialAdBody
-            html={sanitizedArticleHtml}
-            bannerAds={activeBannerAds}
-            inArticleAdCode={db.settings.adCodes.inArticle}
-            adsEnabled={adsEnabled}
-            targetType="post"
-            targetId={post.id}
-          />
+            {/* Article Body + Targeted / Multi-Position Ads */}
+            <EditorialAdBody
+              html={sanitizedArticleHtml}
+              bannerAds={activeBannerAds}
+              inArticleAdCode={db.settings.adCodes.inArticle}
+              adsEnabled={adsEnabled}
+              targetType="post"
+              targetId={post.id}
+            />
+          </ArticleLightboxRegion>
 
           {/* Tags */}
           {post.tags && post.tags.length > 0 && (

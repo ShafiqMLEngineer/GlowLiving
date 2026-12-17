@@ -100,3 +100,28 @@ test('splitEditorialHtmlForAds splits cleanly at paragraph boundaries and middle
   assert.equal(segments[2].html, '<p>Para 3</p>');
   assert.equal(segments[3].html, '<p>Para 4</p>');
 });
+
+test('sanitizeEditorialHtml preserves allowed rich-text styles and strips unsafe CSS and tags', () => {
+  const input =
+    '<p style="color: #FF5733; font-size: 20px; font-family: Georgia, serif; position: fixed; background-image: url(https://evil.test/x.png); background: url(javascript:alert(1))">Styled</p>' +
+    '<style>body{display:none}</style><svg onload="alert(1)"></svg>' +
+    '<figure data-align="center" style="width: 480px; max-width: 100%;"><img src="/images/a.jpg" data-original-src="https://res.cloudinary.com/aooyxc3d/image/upload/v1/a.jpg" contenteditable="false" /><figcaption>Caption</figcaption></figure>' +
+    '<img src="data:text/html,<script>alert(1)</script>" data-original-src="javascript:evil()" />' +
+    '<a href="https://partner.example" data-same-tab="true">Same tab</a>';
+
+  const out = sanitizeEditorialHtml(input);
+  assert.match(out, /color: #FF5733/);
+  assert.match(out, /font-size: 20px/);
+  assert.match(out, /font-family: Georgia, serif/);
+  assert.doesNotMatch(out, /position:/i);
+  assert.doesNotMatch(out, /url\(/i);
+  assert.doesNotMatch(out, /<style/i);
+  assert.doesNotMatch(out, /<svg/i);
+  assert.doesNotMatch(out, /contenteditable/i);
+  assert.doesNotMatch(out, /data:text\/html/i);
+  assert.doesNotMatch(out, /javascript:/i);
+  assert.match(out, /data-original-src="https:\/\/res\.cloudinary\.com\/aooyxc3d\/image\/upload\/v1\/a\.jpg"/);
+  assert.match(out, /<figcaption>Caption<\/figcaption>/);
+  assert.doesNotMatch(out, /partner\.example"[^>]*target="_blank"/);
+});
+

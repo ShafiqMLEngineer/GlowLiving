@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildFigureStyle,
+  buildResponsiveImageStyle,
+  clampFontSizePx,
+  clampImageDimension,
+  computeResizedDimensions,
+  countWordsAndChars,
+  isValidHexColor,
+  normalizeHexColor,
+} from './editorUtils';
+
+test('normalizeHexColor and isValidHexColor handle short, full, and invalid values', () => {
+  assert.equal(normalizeHexColor('#f5a'), '#FF55AA');
+  assert.equal(normalizeHexColor('8a9a8b'), '#8A9A8B');
+  assert.equal(normalizeHexColor('  #2B2B2B '), '#2B2B2B');
+  assert.equal(normalizeHexColor('not-a-hex'), null);
+  assert.equal(normalizeHexColor('#12345'), null);
+  assert.equal(isValidHexColor('#FFF'), true);
+  assert.equal(isValidHexColor('#FF5733'), true);
+  assert.equal(isValidHexColor('red'), false);
+});
+
+test('clampFontSizePx and clampImageDimension keep values within safe bounds', () => {
+  assert.equal(clampFontSizePx(4), 8);
+  assert.equal(clampFontSizePx(24), 24);
+  assert.equal(clampFontSizePx(200), 96);
+  assert.equal(clampFontSizePx('abc'), 16);
+
+  assert.equal(clampImageDimension(20), 60);
+  assert.equal(clampImageDimension(640), 640);
+  assert.equal(clampImageDimension(9999), 1600);
+  assert.equal(clampImageDimension('bad', 320), 320);
+});
+
+test('computeResizedDimensions preserves aspect ratio when locked and obeys bounds', () => {
+  const grown = computeResizedDimensions({
+    startW: 400,
+    startH: 200,
+    dx: 100,
+    dy: 20,
+    corner: 'se',
+    lockAspect: true,
+    maxW: 700,
+  });
+  assert.deepEqual(grown, { width: 500, height: 250 });
+
+  const shrunkLeft = computeResizedDimensions({
+    startW: 400,
+    startH: 200,
+    dx: 100, // dragging NW handle rightwards shrinks width
+    dy: 0,
+    corner: 'nw',
+    lockAspect: true,
+  });
+  assert.deepEqual(shrunkLeft, { width: 300, height: 150 });
+
+  const clampedMax = computeResizedDimensions({
+    startW: 400,
+    startH: 200,
+    dx: 900,
+    dy: 0,
+    corner: 'ne',
+    lockAspect: true,
+    maxW: 600,
+  });
+  assert.deepEqual(clampedMax, { width: 600, height: 300 });
+
+  const free = computeResizedDimensions({
+    startW: 400,
+    startH: 200,
+    dx: 50,
+    dy: 120,
+    corner: 'se',
+    lockAspect: false,
+  });
+  assert.deepEqual(free, { width: 450, height: 320 });
+});
+
+test('countWordsAndChars counts plain text accurately across tags and entities', () => {
+  assert.deepEqual(countWordsAndChars(''), { words: 0, chars: 0 });
+  assert.deepEqual(countWordsAndChars('<p><br></p>'), { words: 0, chars: 0 });
+  const res = countWordsAndChars('<h2>Warm &amp; Cozy</h2><p>Hello&nbsp;world!</p>');
+  assert.equal(res.words, 5); // Warm, &, Cozy, Hello, world!
+  assert.equal(res.chars, 'Warm & Cozy Hello world!'.length);
+});
+
+test('buildResponsiveImageStyle and buildFigureStyle enforce max-width 100% and aspect ratio', () => {
+  const imgStyle = buildResponsiveImageStyle({ width: 520, height: 340, align: 'right' });
+  assert.match(imgStyle, /width: 520px/);
+  assert.match(imgStyle, /max-width: 100%/);
+  assert.match(imgStyle, /height: auto/);
+  assert.match(imgStyle, /aspect-ratio: 520 \/ 340/);
+  assert.match(imgStyle, /margin-left: auto; margin-right: 0/);
+
+  const figImgStyle = buildResponsiveImageStyle({ width: 520, height: 340, insideFigure: true });
+  assert.match(figImgStyle, /width: 100%/);
+
+  const figStyle = buildFigureStyle(520, 'center');
+  assert.match(figStyle, /width: 520px; max-width: 100%/);
+  assert.match(figStyle, /margin-left: auto; margin-right: auto/);
+});

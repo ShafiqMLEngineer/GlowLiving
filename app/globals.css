@@ -33,6 +33,21 @@
 
 /* Smooth static shell without layout-shifting opacity keyframes */
 
+.bb-prose {
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.bb-prose h1 {
+  font-family: var(--font-playfair), Georgia, serif;
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--bb-charcoal);
+  margin-top: 1.75rem;
+  margin-bottom: 0.75rem;
+  line-height: 1.25;
+}
+
 .bb-prose h2 {
   font-family: var(--font-playfair), Georgia, serif;
   font-size: 1.35rem;
@@ -51,6 +66,37 @@
   color: var(--bb-charcoal);
   margin-top: 1.25rem;
   margin-bottom: 0.5rem;
+  line-height: 1.35;
+}
+
+.bb-prose h4 {
+  font-family: var(--font-playfair), Georgia, serif;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--bb-charcoal);
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+  line-height: 1.4;
+}
+
+.bb-prose h5 {
+  font-family: var(--font-poppins), system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--bb-charcoal);
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+}
+
+.bb-prose h6 {
+  font-family: var(--font-poppins), system-ui, sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #6B6266;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
 }
 
 .bb-prose p {
@@ -60,9 +106,18 @@
   font-size: 0.95rem;
 }
 
+.bb-prose u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bb-prose s, .bb-prose strike, .bb-prose del {
+  text-decoration: line-through;
+}
+
 .bb-prose ul, .bb-prose ol {
   margin: 0.75rem 0 1.25rem;
-  padding-left: 1.25rem;
+  padding-left: 1.5rem;
   font-size: 0.9375rem;
   color: rgba(43, 43, 43, 0.9);
 }
@@ -73,6 +128,11 @@
 
 .bb-prose ol {
   list-style-type: decimal;
+}
+
+.bb-prose ul ul, .bb-prose ol ul {
+  list-style-type: circle;
+  margin: 0.35rem 0;
 }
 
 .bb-prose li {
@@ -88,17 +148,156 @@
 
 .bb-prose blockquote {
   background-color: var(--bb-blush);
-  border-radius: 12px;
+  border-left: 3px solid var(--bb-sage);
+  border-radius: 0 12px 12px 0;
   padding: 1rem 1.25rem;
   margin: 1.25rem 0;
   font-style: italic;
 }
 
+.bb-prose pre {
+  background-color: #FAF6F8;
+  border: 1px solid rgba(43, 43, 43, 0.1);
+  border-radius: 10px;
+  padding: 0.9rem 1.1rem;
+  margin: 1.25rem 0;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+.bb-prose code {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 0.88em;
+  background-color: #FAF6F8;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+
+.bb-prose pre code {
+  background-color: transparent;
+  padding: 0;
+}
+
+.bb-prose hr {
+  border: 0;
+  border-top: 1px solid rgba(43, 43, 43, 0.14);
+  margin: 1.75rem 0;
+}
+
+.bb-prose .bb-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1.25rem 0;
+}
+
+.bb-prose table {
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  margin: 1.25rem 0;
+  font-size: 0.9rem;
+}
+
+.bb-prose .bb-table-wrap table {
+  margin: 0;
+  min-width: 320px;
+}
+
+.bb-prose th, .bb-prose td {
+  border: 1px solid rgba(43, 43, 43, 0.16);
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.bb-prose th {
+  background-color: var(--bb-blush);
+  font-weight: 600;
+  color: var(--bb-charcoal);
+}
+
 .bb-prose img {
   border-radius: 12px;
-  max-width: 100%;
+  max-width: 100% !important;
   height: auto;
   margin: 1.25rem 0;
+}
+
+.bb-prose img[data-align="left"] {
+  display: block;
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.bb-prose img[data-align="center"] {
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.bb-prose img[data-align="right"] {
+  display: block;
+  margin-left: auto;
+  margin-right: 0;
+}
+
+.bb-prose figure,
+.bb-prose figure.bb-image-figure {
+  max-width: 100% !important;
+  margin: 1.25rem auto;
+}
+
+.bb-prose figure[data-align="left"] {
+  margin-left: 0;
+  margin-right: auto;
+  text-align: left;
+}
+
+.bb-prose figure[data-align="center"] {
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+
+.bb-prose figure[data-align="right"] {
+  margin-left: auto;
+  margin-right: 0;
+  text-align: right;
+}
+
+.bb-prose figure img {
+  margin: 0;
+  display: block;
+  width: 100%;
+  max-width: 100% !important;
+  height: auto;
+}
+
+.bb-prose figcaption {
+  font-size: 0.78rem;
+  color: #6B6266;
+  margin-top: 0.45rem;
+  line-height: 1.5;
+  font-style: italic;
+}
+
+[data-lightbox-region] .bb-prose img,
+[data-lightbox-region] [data-lightbox-image="true"] {
+  cursor: zoom-in;
+  transition: opacity 160ms ease;
+}
+
+[data-lightbox-region] .bb-prose img:hover,
+[data-lightbox-region] [data-lightbox-image="true"]:hover {
+  opacity: 0.95;
+}
+
+[data-lightbox-region] [data-ad-slot] img {
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -159,6 +159,15 @@ export default function AdminDashboardClient({
   const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
   const [previewPost, setPreviewPost] = useState<Partial<PostItem> | null>(null);
   const [showMediaPickerForPost, setShowMediaPickerForPost] = useState(false);
+  const [localDraftNotice, setLocalDraftNotice] = useState<string | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<{
+    title?: string;
+    slug?: string;
+    excerpt?: string;
+    content?: string;
+    tagsInput?: string;
+    savedAt: number;
+  } | null>(null);
 
   // Category & Tag editor state
   const [editingCategory, setEditingCategory] = useState<Partial<CategoryItem> | null>(null);
@@ -409,6 +418,56 @@ export default function AdminDashboardClient({
   };
 
   // --- POSTS HANDLERS ---
+  const getPostDraftKey = (postId?: string) => `glow_draft_post_${postId || 'new'}`;
+
+  const clearLocalPostDraft = useCallback((postId?: string) => {
+    try {
+      window.localStorage.removeItem(getPostDraftKey(postId));
+    } catch {
+      // Ignore storage quota/availability errors
+    }
+    setLocalDraftNotice(null);
+    setRecoverableDraft(null);
+  }, []);
+
+  // Debounced localStorage draft preservation (zero Firestore writes on keystrokes)
+  useEffect(() => {
+    if (!editingPost || !postDirty) return;
+    const key = getPostDraftKey(editingPost.id);
+    const timer = window.setTimeout(() => {
+      try {
+        const now = Date.now();
+        window.localStorage.setItem(
+          key,
+          JSON.stringify({
+            title: editingPost.title || '',
+            slug: editingPost.slug || '',
+            excerpt: editingPost.excerpt || '',
+            content: editingPost.content || '',
+            tagsInput: postTagsInput,
+            savedAt: now,
+          })
+        );
+        const timeStr = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        setLocalDraftNotice(`Draft backed up locally at ${timeStr}`);
+      } catch {
+        // Ignore storage errors (e.g., private mode quota)
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [editingPost, postDirty, postTagsInput]);
+
+  // Warn before accidentally leaving or refreshing while post edits are unsaved
+  useEffect(() => {
+    if (!postDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [postDirty]);
+
   const openPostForEditing = (postDraft: Partial<PostItem>, tagsString: string) => {
     const proceed = () => {
       setEditingPost(postDraft);
@@ -416,6 +475,35 @@ export default function AdminDashboardClient({
       setNotifySubscribersOnPublish(!postDraft.id);
       setPostDirty(false);
       setShowMediaPickerForPost(false);
+      setLocalDraftNotice(null);
+
+      try {
+        const raw = window.localStorage.getItem(getPostDraftKey(postDraft.id));
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            title?: string;
+            slug?: string;
+            excerpt?: string;
+            content?: string;
+            tagsInput?: string;
+            savedAt?: number;
+          };
+          const differs =
+            (parsed.content || '') !== (postDraft.content || '') ||
+            (parsed.title || '') !== (postDraft.title || '') ||
+            (parsed.excerpt || '') !== (postDraft.excerpt || '');
+          if (differs && typeof parsed.savedAt === 'number') {
+            setRecoverableDraft({ ...parsed, savedAt: parsed.savedAt });
+          } else {
+            window.localStorage.removeItem(getPostDraftKey(postDraft.id));
+            setRecoverableDraft(null);
+          }
+        } else {
+          setRecoverableDraft(null);
+        }
+      } catch {
+        setRecoverableDraft(null);
+      }
     };
 
     if (editingPost && postDirty) {
@@ -425,7 +513,10 @@ export default function AdminDashboardClient({
           'You have unsaved edits in the current article. Opening another post will discard those unsaved changes.',
         confirmLabel: 'Discard & Switch',
         destructive: true,
-        action: proceed,
+        action: () => {
+          clearLocalPostDraft(editingPost.id);
+          proceed();
+        },
       });
       return;
     }
@@ -495,6 +586,7 @@ export default function AdminDashboardClient({
     setSavingPost(true);
     try {
       const result = await savePostToFirestore(payload, db.posts, db.categories, settingsDraft);
+      clearLocalPostDraft(editingPost.id);
       setDb({ ...db, posts: result.posts });
       setEditingPost(null);
       setPostDirty(false);
@@ -1501,6 +1593,49 @@ export default function AdminDashboardClient({
                         </div>
                       </div>
 
+                      {recoverableDraft && (
+                        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                          <span>
+                            An unsaved local draft from{' '}
+                            {new Date(recoverableDraft.savedAt).toLocaleString()} was found for this article.
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPost((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        title: recoverableDraft.title ?? prev.title,
+                                        slug: recoverableDraft.slug ?? prev.slug,
+                                        excerpt: recoverableDraft.excerpt ?? prev.excerpt,
+                                        content: recoverableDraft.content ?? prev.content,
+                                      }
+                                    : prev
+                                );
+                                if (typeof recoverableDraft.tagsInput === 'string') {
+                                  setPostTagsInput(recoverableDraft.tagsInput);
+                                }
+                                setPostDirty(true);
+                                setRecoverableDraft(null);
+                                showNotice('Restored your unsaved local draft.');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#2B2B2B] text-white text-[11px] font-medium cursor-pointer hover:bg-[#8A9A8B]"
+                            >
+                              Restore Draft
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => clearLocalPostDraft(editingPost.id)}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-medium cursor-pointer hover:bg-amber-100"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs font-medium mb-1">Post Title *</label>
@@ -1730,6 +1865,7 @@ export default function AdminDashboardClient({
                             setEditingPost((prev) => (prev ? { ...prev, content: html } : prev));
                           }}
                           onUploadImage={uploadFile}
+                          draftNotice={localDraftNotice}
                         />
                       </div>
 
@@ -1880,12 +2016,15 @@ export default function AdminDashboardClient({
                                 confirmLabel: 'Discard',
                                 destructive: true,
                                 action: () => {
+                                  clearLocalPostDraft(editingPost.id);
                                   setEditingPost(null);
                                   setPostDirty(false);
                                 },
                               });
                             } else {
                               setEditingPost(null);
+                              setRecoverableDraft(null);
+                              setLocalDraftNotice(null);
                             }
                           }}
                           className="px-4 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs font-medium cursor-pointer"
@@ -2459,7 +2598,9 @@ export default function AdminDashboardClient({
                         <label className="block text-xs font-medium mb-1">Page Content</label>
                         <RichTextEditor
                           value={editingPage.content || ''}
-                          onChange={(html) => setEditingPage({ ...editingPage, content: html })}
+                          onChange={(html) =>
+                            setEditingPage((prev) => (prev ? { ...prev, content: html } : prev))
+                          }
                           onUploadImage={uploadFile}
                         />
                       </div>
