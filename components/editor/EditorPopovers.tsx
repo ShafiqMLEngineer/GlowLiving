@@ -1,10 +1,26 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Trash2, Unlink, X } from 'lucide-react';
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  Monitor,
+  RotateCcw,
+  Smartphone,
+  Trash2,
+  Unlink,
+  X,
+} from 'lucide-react';
+import {
+  AlignmentPreviewMode,
+  hasCustomResponsiveAlignment,
   normalizeHexColor,
+  ResponsiveTextAlignment,
   SPECIAL_CHARACTERS,
+  TEXT_ALIGNMENT_OPTIONS,
+  TextAlignmentValue,
 } from '@/lib/editorUtils';
 
 interface ColorPickerPopoverProps {
@@ -430,6 +446,236 @@ export function TableActionsBar({
         <Trash2 className="w-3 h-3" />
         <span>Delete Table</span>
       </button>
+    </div>
+  );
+}
+
+const ALIGNMENT_META: Record<
+  TextAlignmentValue,
+  { label: string; Icon: React.ComponentType<{ className?: string }> }
+> = {
+  left: { label: 'Left', Icon: AlignLeft },
+  center: { label: 'Center', Icon: AlignCenter },
+  right: { label: 'Right', Icon: AlignRight },
+  justify: { label: 'Justify', Icon: AlignJustify },
+};
+
+interface ResponsiveAlignmentBarProps {
+  value: ResponsiveTextAlignment;
+  previewMode?: AlignmentPreviewMode;
+  inlineAlignCount: number;
+  onChange: (next: ResponsiveTextAlignment) => void;
+  onChangePreview: (mode: AlignmentPreviewMode | undefined) => void;
+}
+
+export function ResponsiveAlignmentBar({
+  value,
+  previewMode,
+  inlineAlignCount,
+  onChange,
+  onChangePreview,
+}: ResponsiveAlignmentBarProps) {
+  const isCustom = hasCustomResponsiveAlignment(value);
+  const includeHeadings = value.includeHeadings !== false;
+  const overrideInline = value.overrideInline === true;
+  const hasAnyAlignment = Boolean(value.desktop || value.mobile);
+  const showInlineHint = inlineAlignCount > 0 && !overrideInline && hasAnyAlignment;
+
+  const toggleDesktop = (opt: TextAlignmentValue) => {
+    onChange({
+      ...value,
+      desktop: value.desktop === opt ? undefined : opt,
+    });
+  };
+
+  const toggleMobile = (opt: TextAlignmentValue) => {
+    onChange({
+      ...value,
+      mobile: value.mobile === opt ? undefined : opt,
+    });
+  };
+
+  const optionBtnCls = (active: boolean) =>
+    `px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors border ${
+      active
+        ? 'bg-[#2B2B2B] text-white border-[#2B2B2B]'
+        : 'bg-white text-[#2B2B2B] border-[#2B2B2B]/15 hover:bg-[#FCE4EC]/70'
+    }`;
+
+  return (
+    <div
+      data-testid="responsive-alignment-bar"
+      className="px-3 py-2 bg-[#FFF0F5]/65 border-b border-[#2B2B2B]/10 space-y-1.5"
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
+        {/* Desktop Alignment */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 font-semibold text-[#2B2B2B]">
+            <Monitor className="w-3.5 h-3.5 text-[#5E6E5F]" />
+            <span>Desktop</span>
+          </span>
+          <div role="group" aria-label="Desktop text alignment" className="inline-flex items-center gap-1">
+            {TEXT_ALIGNMENT_OPTIONS.map((opt) => {
+              const { label, Icon } = ALIGNMENT_META[opt];
+              const active = value.desktop === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => toggleDesktop(opt)}
+                  aria-label={`Desktop align ${opt}`}
+                  aria-pressed={active}
+                  title={`Desktop: ${label}${active ? ' (click to clear)' : ''}`}
+                  className={optionBtnCls(active)}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span className="hidden xl:inline">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Mobile Alignment */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 font-semibold text-[#2B2B2B]">
+            <Smartphone className="w-3.5 h-3.5 text-[#5E6E5F]" />
+            <span>Mobile</span>
+          </span>
+          <div role="group" aria-label="Mobile text alignment" className="inline-flex items-center gap-1">
+            {TEXT_ALIGNMENT_OPTIONS.map((opt) => {
+              const { label, Icon } = ALIGNMENT_META[opt];
+              const active = value.mobile === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => toggleMobile(opt)}
+                  aria-label={`Mobile align ${opt}`}
+                  aria-pressed={active}
+                  title={`Mobile: ${label}${active ? ' (click to clear)' : ''}`}
+                  className={optionBtnCls(active)}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span className="hidden xl:inline">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Optional Scope Checkboxes */}
+        <div className="flex flex-wrap items-center gap-3 text-[#2B2B2B]">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeHeadings}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  includeHeadings: e.target.checked ? undefined : false,
+                })
+              }
+              className="accent-[#2B2B2B] cursor-pointer"
+            />
+            <span>Headings (H1–H6)</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={overrideInline}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  overrideInline: e.target.checked ? true : undefined,
+                })
+              }
+              className="accent-[#2B2B2B] cursor-pointer"
+            />
+            <span>Override inline</span>
+          </label>
+        </div>
+
+        {/* Preview & Reset */}
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          <div
+            role="group"
+            aria-label="Editor alignment preview"
+            className="inline-flex items-center rounded-lg border border-[#2B2B2B]/15 bg-white p-0.5"
+          >
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onChangePreview('desktop')}
+              aria-label="Preview desktop"
+              aria-pressed={previewMode === 'desktop'}
+              title="Preview desktop alignment at full width"
+              className={`px-2 py-0.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                previewMode === 'desktop'
+                  ? 'bg-[#8A9A8B] text-white'
+                  : 'text-[#5A5255] hover:text-[#2B2B2B]'
+              }`}
+            >
+              <Monitor className="w-3 h-3" />
+              <span>Desktop</span>
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onChangePreview('mobile')}
+              aria-label="Preview mobile"
+              aria-pressed={previewMode === 'mobile'}
+              title="Preview mobile alignment in a 390px frame"
+              className={`px-2 py-0.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                previewMode === 'mobile'
+                  ? 'bg-[#8A9A8B] text-white'
+                  : 'text-[#5A5255] hover:text-[#2B2B2B]'
+              }`}
+            >
+              <Smartphone className="w-3 h-3" />
+              <span>Mobile</span>
+            </button>
+          </div>
+
+          {isCustom && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChange({});
+                onChangePreview(undefined);
+              }}
+              aria-label="Reset responsive alignment"
+              className="px-2 py-1 rounded-md border border-[#2B2B2B]/15 bg-white text-[#2B2B2B] hover:bg-[#FCE4EC]/70 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {showInlineHint && (
+        <div
+          data-testid="inline-alignment-hint"
+          className="flex flex-wrap items-center gap-2 text-[11px] text-[#5A5255] pt-1 border-t border-[#2B2B2B]/10"
+        >
+          <span>
+            {inlineAlignCount} {inlineAlignCount === 1 ? 'block has' : 'blocks have'} inline text
+            alignment and will keep it.
+          </span>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onChange({ ...value, overrideInline: true })}
+            className="text-[#2B2B2B] font-medium underline underline-offset-2 hover:text-[#5E6E5F] cursor-pointer"
+          >
+            Override all inline alignment
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,7 +7,7 @@
 4. **Comment Integrity**: Reader comments in `/posts/{postId}/comments/{commentId}` can only be created when the parent post exists and is `published`, with `createdAt == request.time` and bounded fields.
 5. **PII Isolation**: `users/{uid}`, `contactMessages`, and `newsletterSubscribers` contain user/visitor emails and are restricted from public reads; `contactMessages` and `newsletterSubscribers` are write-once (`create` only) for visitors and readable/deletable exclusively by admins.
 6. **Core Page Protection**: Core editorial/legal pages (`about`, `contact`, `privacy-policy`, `disclaimer`) cannot be deleted even by admins.
-7. **Temporal & Structural Integrity**: Timestamps (`createdAt`, `subscribedAt`) must equal `request.time`; all IDs must match `^[a-zA-Z0-9_\-]+$`; all strings and arrays have explicit upper bounds; shadow fields are rejected via `keys().hasOnly(...)`.
+7. **Temporal & Structural Integrity**: Timestamps (`createdAt`, `subscribedAt`) must equal `request.time`; all IDs must match `^[a-zA-Z0-9_\-]+$`; all strings and arrays have explicit upper bounds; optional post alignment fields (`textAlignDesktop`, `textAlignMobile`) are enum-bounded (`left | center | right | justify`) and `textAlignHeadings`/`textAlignOverride` are booleans; shadow fields are rejected via `keys().hasOnly(...)`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Settings Tamper**: `settings/site` update by anonymous user -> `PERMISSION_DENIED`.

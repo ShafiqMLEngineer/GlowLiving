@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+
+rmSync(join(process.cwd(), '.next-dev', 'cache', 'webpack'), {
+  recursive: true,
+  force: true,
+});
 
 const rawArgs = process.argv.slice(2);
 let port = process.env.PORT || '3000';

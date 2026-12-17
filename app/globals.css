@@ -310,6 +310,107 @@
   font-style: italic;
 }
 
+/* Responsive post-level text alignment (opt-in via data-align-* attributes) */
+@media (min-width: 768px) {
+  .bb-prose[data-align-desktop="left"]:not([data-align-preview]) { --bb-post-align: left; }
+  .bb-prose[data-align-desktop="center"]:not([data-align-preview]) { --bb-post-align: center; }
+  .bb-prose[data-align-desktop="right"]:not([data-align-preview]) { --bb-post-align: right; }
+  .bb-prose[data-align-desktop="justify"]:not([data-align-preview]) { --bb-post-align: justify; }
+
+  .bb-prose:not([data-align-preview])[data-align-desktop="center"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *),
+  .bb-prose:not([data-align-preview])[data-align-desktop="right"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *) {
+    list-style-position: inside;
+    padding-left: 0;
+  }
+
+  .bb-prose[data-align-override="true"]:not([data-align-preview])[data-align-desktop]
+    :is(p, ul, ol, li, blockquote, center, div:not(.bb-table-wrap):not([data-ad-slot]), dt, dd):not(:is(figure, table, pre, [data-ad-slot]) *),
+  .bb-prose[data-align-override="true"]:not([data-align-preview]):not([data-align-headings="false"])[data-align-desktop]
+    :is(h1, h2, h3, h4, h5, h6):not(:is(figure, table, pre, [data-ad-slot]) *) {
+    text-align: var(--bb-post-align) !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .bb-prose[data-align-mobile="left"]:not([data-align-preview]) { --bb-post-align: left; }
+  .bb-prose[data-align-mobile="center"]:not([data-align-preview]) { --bb-post-align: center; }
+  .bb-prose[data-align-mobile="right"]:not([data-align-preview]) { --bb-post-align: right; }
+  .bb-prose[data-align-mobile="justify"]:not([data-align-preview]) { --bb-post-align: justify; }
+
+  .bb-prose:not([data-align-preview])[data-align-mobile="center"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *),
+  .bb-prose:not([data-align-preview])[data-align-mobile="right"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *) {
+    list-style-position: inside;
+    padding-left: 0;
+  }
+
+  .bb-prose[data-align-override="true"]:not([data-align-preview])[data-align-mobile]
+    :is(p, ul, ol, li, blockquote, center, div:not(.bb-table-wrap):not([data-ad-slot]), dt, dd):not(:is(figure, table, pre, [data-ad-slot]) *),
+  .bb-prose[data-align-override="true"]:not([data-align-preview]):not([data-align-headings="false"])[data-align-mobile]
+    :is(h1, h2, h3, h4, h5, h6):not(:is(figure, table, pre, [data-ad-slot]) *) {
+    text-align: var(--bb-post-align) !important;
+  }
+}
+
+/* Explicit preview mode overrides the active viewport media query */
+.bb-prose[data-align-preview="desktop"][data-align-desktop="left"] { --bb-post-align: left; }
+.bb-prose[data-align-preview="desktop"][data-align-desktop="center"] { --bb-post-align: center; }
+.bb-prose[data-align-preview="desktop"][data-align-desktop="right"] { --bb-post-align: right; }
+.bb-prose[data-align-preview="desktop"][data-align-desktop="justify"] { --bb-post-align: justify; }
+
+.bb-prose[data-align-preview="mobile"][data-align-mobile="left"] { --bb-post-align: left; }
+.bb-prose[data-align-preview="mobile"][data-align-mobile="center"] { --bb-post-align: center; }
+.bb-prose[data-align-preview="mobile"][data-align-mobile="right"] { --bb-post-align: right; }
+.bb-prose[data-align-preview="mobile"][data-align-mobile="justify"] { --bb-post-align: justify; }
+
+.bb-prose[data-align-preview="desktop"][data-align-desktop="center"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-preview="desktop"][data-align-desktop="right"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-preview="mobile"][data-align-mobile="center"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-preview="mobile"][data-align-mobile="right"] :is(ul, ol):not(:is(figure, table, pre, [data-ad-slot]) *) {
+  list-style-position: inside;
+  padding-left: 0;
+}
+
+.bb-prose[data-align-override="true"][data-align-preview="desktop"][data-align-desktop]
+  :is(p, ul, ol, li, blockquote, center, div:not(.bb-table-wrap):not([data-ad-slot]), dt, dd):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-override="true"][data-align-preview="desktop"]:not([data-align-headings="false"])[data-align-desktop]
+  :is(h1, h2, h3, h4, h5, h6):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-override="true"][data-align-preview="mobile"][data-align-mobile]
+  :is(p, ul, ol, li, blockquote, center, div:not(.bb-table-wrap):not([data-ad-slot]), dt, dd):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-override="true"][data-align-preview="mobile"]:not([data-align-headings="false"])[data-align-mobile]
+  :is(h1, h2, h3, h4, h5, h6):not(:is(figure, table, pre, [data-ad-slot]) *) {
+  text-align: var(--bb-post-align) !important;
+}
+
+.bb-prose[data-align-desktop],
+.bb-prose[data-align-mobile] {
+  text-align: var(--bb-post-align);
+}
+
+.bb-prose[data-align-desktop] :is(p, ul, ol, li, blockquote, div:not(.bb-table-wrap):not([data-ad-slot]), dt, dd):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-mobile] :is(p, ul, ol, li, blockquote, div:not(.bb-table-wrap):not([data-ad-slot]), dt, dd):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-desktop]:not([data-align-headings="false"]) :is(h1, h2, h3, h4, h5, h6):not(:is(figure, table, pre, [data-ad-slot]) *),
+.bb-prose[data-align-mobile]:not([data-align-headings="false"]) :is(h1, h2, h3, h4, h5, h6):not(:is(figure, table, pre, [data-ad-slot]) *) {
+  text-align: var(--bb-post-align, inherit);
+}
+
+.bb-prose[data-align-headings="false"] :is(h1, h2, h3, h4, h5, h6) {
+  text-align: start;
+}
+
+.bb-prose :is(figure, figcaption, .bb-table-wrap, table, thead, tbody, tr, th, td, pre, [data-ad-slot]) {
+  --bb-post-align: initial;
+}
+
+.bb-prose[data-align-desktop] :is(figure:not([data-align]), [data-ad-slot]),
+.bb-prose[data-align-mobile] :is(figure:not([data-align]), [data-ad-slot]) {
+  text-align: start;
+}
+
+.bb-prose[data-align-desktop] pre,
+.bb-prose[data-align-mobile] pre {
+  text-align: left;
+}
+
 [data-lightbox-region] .bb-prose img,
 [data-lightbox-region] [data-lightbox-image="true"] {
   cursor: zoom-in;

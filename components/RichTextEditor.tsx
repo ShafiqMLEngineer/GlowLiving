@@ -20,6 +20,7 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  MonitorSmartphone,
   Omega,
   Redo2,
   RemoveFormatting,
@@ -31,21 +32,27 @@ import {
 } from 'lucide-react';
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import {
+  AlignmentPreviewMode,
   BlockStyleTag,
   clampFontSizePx,
+  countInlineTextAlignments,
   countWordsAndChars,
   FONT_FAMILY_OPTIONS,
   FONT_SIZE_PRESETS,
+  getResponsiveAlignmentAttrs,
+  hasCustomResponsiveAlignment,
   HIGHLIGHT_COLOR_PRESETS,
   ImageAlignment,
   MAX_FONT_SIZE_PX,
   MIN_FONT_SIZE_PX,
+  ResponsiveTextAlignment,
   TEXT_COLOR_PRESETS,
 } from '@/lib/editorUtils';
 import { isExternalHref, isSafeUrl } from '@/lib/sanitize';
 import {
   ColorPickerPopover,
   LinkBar,
+  ResponsiveAlignmentBar,
   SpecialCharsPopover,
   TableActionsBar,
   TablePickerPopover,
@@ -65,6 +72,8 @@ interface RichTextEditorProps {
   onChange: (html: string) => void;
   onUploadImage?: (file: File) => Promise<string | null>;
   draftNotice?: string | null;
+  responsiveAlignment?: ResponsiveTextAlignment;
+  onChangeResponsiveAlignment?: (next: ResponsiveTextAlignment) => void;
 }
 
 type OpenPopover = 'textColor' | 'highlightColor' | 'table' | 'specialChars' | null;
@@ -100,6 +109,8 @@ export default function RichTextEditor({
   onChange,
   onUploadImage,
   draftNotice,
+  responsiveAlignment,
+  onChangeResponsiveAlignment,
 }: RichTextEditorProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -139,7 +150,23 @@ export default function RichTextEditor({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
 
+  // Responsive alignment panel state (enabled only when onChangeResponsiveAlignment is supplied)
+  const [alignmentBarOpen, setAlignmentBarOpen] = useState(true);
+  const [alignmentPreview, setAlignmentPreview] = useState<AlignmentPreviewMode | undefined>(
+    undefined
+  );
+
   const stats = useMemo(() => countWordsAndChars(value || ''), [value]);
+
+  const inlineAlignCount = useMemo(
+    () => (onChangeResponsiveAlignment ? countInlineTextAlignments(value || '') : 0),
+    [onChangeResponsiveAlignment, value]
+  );
+
+  const alignmentAttrs = useMemo(
+    () => getResponsiveAlignmentAttrs(responsiveAlignment, alignmentPreview),
+    [responsiveAlignment, alignmentPreview]
+  );
 
   const tocCount = useMemo(() => {
     const matches = (value || '').match(/<h2\b[^>]*>[\s\S]*?<\/h2>/gi);
@@ -1323,6 +1350,26 @@ export default function RichTextEditor({
           <AlignJustify className="w-3.5 h-3.5" />
         </button>
 
+        {onChangeResponsiveAlignment && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setAlignmentBarOpen((open) => !open)}
+            disabled={sourceMode}
+            aria-label="Responsive text alignment settings"
+            aria-expanded={alignmentBarOpen}
+            title="Desktop & Mobile Text Alignment"
+            className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1 disabled:opacity-40 transition-colors ${
+              alignmentBarOpen || hasCustomResponsiveAlignment(responsiveAlignment)
+                ? 'bg-[#FCE4EC] text-[#2B2B2B] border border-[#2B2B2B]/15'
+                : 'text-[#2B2B2B] hover:bg-white'
+            }`}
+          >
+            <MonitorSmartphone className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Responsive Align</span>
+          </button>
+        )}
+
         {divider}
 
         {/* Lists & Indentation */}
@@ -1530,6 +1577,19 @@ export default function RichTextEditor({
         </div>
       )}
 
+      {onChangeResponsiveAlignment && alignmentBarOpen && !sourceMode && (
+        <ResponsiveAlignmentBar
+          value={responsiveAlignment || {}}
+          previewMode={alignmentPreview}
+          inlineAlignCount={inlineAlignCount}
+          onChange={onChangeResponsiveAlignment}
+          onChangePreview={(mode) => {
+            setAlignmentPreview(mode);
+            setOverlayRevision((r) => r + 1);
+          }}
+        />
+      )}
+
       {linkOpen && !sourceMode && (
         <LinkBar
           url={linkUrl}
@@ -1589,11 +1649,21 @@ export default function RichTextEditor({
       ) : (
         <div
           data-testid="editor-scroll-container"
-          className={`overflow-y-auto overflow-x-hidden bg-white w-full min-w-0 ${
+          className={`overflow-y-auto overflow-x-hidden w-full min-w-0 ${
+            alignmentPreview === 'mobile' ? 'bg-[#FAF6F8] px-2 sm:px-4' : 'bg-white'
+          } ${
             expanded ? 'h-[76vh] max-h-[82vh]' : 'h-[clamp(340px,54vh,640px)] max-h-[72vh]'
           }`}
         >
-          <div ref={stageRef} className="relative min-h-full w-full min-w-0">
+          <div
+            ref={stageRef}
+            data-testid="editor-stage"
+            className={`relative min-h-full min-w-0 ${
+              alignmentPreview === 'mobile'
+                ? 'w-full max-w-[390px] mx-auto bg-white border-x border-[#2B2B2B]/12'
+                : 'w-full'
+            }`}
+          >
             <div
               ref={editorRef}
               role="textbox"
@@ -1601,6 +1671,7 @@ export default function RichTextEditor({
               aria-label="Article content editor"
               contentEditable
               suppressContentEditableWarning
+              {...alignmentAttrs}
               onInput={(e) => {
                 emitChange(e.currentTarget.innerHTML);
                 if (selectedImg) setOverlayRevision((r) => r + 1);

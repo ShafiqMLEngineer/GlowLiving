@@ -6,9 +6,13 @@ import {
   clampFontSizePx,
   clampImageDimension,
   computeResizedDimensions,
+  countInlineTextAlignments,
   countWordsAndChars,
+  getResponsiveAlignmentAttrs,
+  hasCustomResponsiveAlignment,
   isValidHexColor,
   normalizeHexColor,
+  normalizeTextAlignment,
 } from './editorUtils';
 
 test('normalizeHexColor and isValidHexColor handle short, full, and invalid values', () => {
@@ -100,4 +104,69 @@ test('buildResponsiveImageStyle and buildFigureStyle enforce max-width 100% and 
   const figStyle = buildFigureStyle(520, 'center');
   assert.match(figStyle, /width: 520px; max-width: 100%/);
   assert.match(figStyle, /margin-left: auto; margin-right: auto/);
+});
+
+test('normalizeTextAlignment accepts valid values only and normalizes casing/whitespace', () => {
+  assert.equal(normalizeTextAlignment('left'), 'left');
+  assert.equal(normalizeTextAlignment('  CENTER '), 'center');
+  assert.equal(normalizeTextAlignment('Right'), 'right');
+  assert.equal(normalizeTextAlignment('justify'), 'justify');
+  assert.equal(normalizeTextAlignment('start'), undefined);
+  assert.equal(normalizeTextAlignment(''), undefined);
+  assert.equal(normalizeTextAlignment(null), undefined);
+  assert.equal(normalizeTextAlignment(123), undefined);
+});
+
+test('hasCustomResponsiveAlignment and getResponsiveAlignmentAttrs preserve unset defaults and independence', () => {
+  assert.equal(hasCustomResponsiveAlignment(undefined), false);
+  assert.equal(hasCustomResponsiveAlignment(null), false);
+  assert.equal(hasCustomResponsiveAlignment({}), false);
+  assert.equal(hasCustomResponsiveAlignment({ includeHeadings: true, overrideInline: false }), false);
+  assert.equal(hasCustomResponsiveAlignment({ desktop: 'left' }), true);
+  assert.equal(hasCustomResponsiveAlignment({ mobile: 'justify' }), true);
+  assert.equal(hasCustomResponsiveAlignment({ includeHeadings: false }), true);
+  assert.equal(hasCustomResponsiveAlignment({ overrideInline: true }), true);
+
+  // Unset emits no data-align-* attributes
+  assert.deepEqual(getResponsiveAlignmentAttrs({}), {});
+  assert.deepEqual(
+    getResponsiveAlignmentAttrs({ includeHeadings: false, overrideInline: true }),
+    {}
+  );
+
+  // Desktop-only does not emit mobile attribute
+  assert.deepEqual(getResponsiveAlignmentAttrs({ desktop: 'right' }), {
+    'data-align-desktop': 'right',
+  });
+
+  // Mobile-only does not emit desktop attribute
+  assert.deepEqual(getResponsiveAlignmentAttrs({ mobile: 'justify' }), {
+    'data-align-mobile': 'justify',
+  });
+
+  // Independent values + optional flags + previewMode
+  assert.deepEqual(
+    getResponsiveAlignmentAttrs(
+      { desktop: 'left', mobile: 'justify', includeHeadings: false, overrideInline: true },
+      'mobile'
+    ),
+    {
+      'data-align-desktop': 'left',
+      'data-align-mobile': 'justify',
+      'data-align-headings': 'false',
+      'data-align-override': 'true',
+      'data-align-preview': 'mobile',
+    }
+  );
+});
+
+test('countInlineTextAlignments counts block elements with inline text-align styles', () => {
+  assert.equal(countInlineTextAlignments(''), 0);
+  assert.equal(countInlineTextAlignments('<p>Plain text</p><h2>Heading</h2>'), 0);
+  assert.equal(
+    countInlineTextAlignments(
+      '<h1 style="text-align: left;">Title</h1><p style="color: red; text-align:center">One</p><blockquote style=\'text-align: right\'>Two</blockquote><span style="text-align: center">Ignored inline</span>'
+    ),
+    3
+  );
 });

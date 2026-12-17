@@ -72,6 +72,7 @@ import {
   PostItem,
   PostStatus,
   SiteSettings,
+  TextAlignment,
 } from '@/types/blog';
 
 const PanelLoadingFallback = () => (
@@ -193,6 +194,11 @@ export default function AdminDashboardClient({
     excerpt?: string;
     content?: string;
     tagsInput?: string;
+    textAlignDesktop?: TextAlignment;
+    textAlignMobile?: TextAlignment;
+    textAlignHeadings?: boolean;
+    textAlignOverride?: boolean;
+    hasAlignmentFields?: boolean;
     savedAt: number;
   } | null>(null);
 
@@ -512,6 +518,10 @@ export default function AdminDashboardClient({
             excerpt: editingPost.excerpt || '',
             content: editingPost.content || '',
             tagsInput: postTagsInput,
+            textAlignDesktop: editingPost.textAlignDesktop ?? null,
+            textAlignMobile: editingPost.textAlignMobile ?? null,
+            textAlignHeadings: editingPost.textAlignHeadings ?? true,
+            textAlignOverride: editingPost.textAlignOverride ?? false,
             savedAt: now,
           })
         );
@@ -553,14 +563,44 @@ export default function AdminDashboardClient({
             excerpt?: string;
             content?: string;
             tagsInput?: string;
+            textAlignDesktop?: TextAlignment | null;
+            textAlignMobile?: TextAlignment | null;
+            textAlignHeadings?: boolean;
+            textAlignOverride?: boolean;
             savedAt?: number;
           };
+          const hasAlignmentFields =
+            'textAlignDesktop' in parsed ||
+            'textAlignMobile' in parsed ||
+            'textAlignHeadings' in parsed ||
+            'textAlignOverride' in parsed;
+          const draftAlignDesktop = parsed.textAlignDesktop || undefined;
+          const draftAlignMobile = parsed.textAlignMobile || undefined;
+          const draftAlignHeadings = parsed.textAlignHeadings === false ? false : undefined;
+          const draftAlignOverride = parsed.textAlignOverride === true ? true : undefined;
           const differs =
             (parsed.content || '') !== (postDraft.content || '') ||
             (parsed.title || '') !== (postDraft.title || '') ||
-            (parsed.excerpt || '') !== (postDraft.excerpt || '');
+            (parsed.excerpt || '') !== (postDraft.excerpt || '') ||
+            (hasAlignmentFields &&
+              (draftAlignDesktop !== (postDraft.textAlignDesktop || undefined) ||
+                draftAlignMobile !== (postDraft.textAlignMobile || undefined) ||
+                draftAlignHeadings !== (postDraft.textAlignHeadings === false ? false : undefined) ||
+                draftAlignOverride !== (postDraft.textAlignOverride === true ? true : undefined)));
           if (differs && typeof parsed.savedAt === 'number') {
-            setRecoverableDraft({ ...parsed, savedAt: parsed.savedAt });
+            setRecoverableDraft({
+              title: parsed.title,
+              slug: parsed.slug,
+              excerpt: parsed.excerpt,
+              content: parsed.content,
+              tagsInput: parsed.tagsInput,
+              textAlignDesktop: draftAlignDesktop,
+              textAlignMobile: draftAlignMobile,
+              textAlignHeadings: draftAlignHeadings,
+              textAlignOverride: draftAlignOverride,
+              hasAlignmentFields,
+              savedAt: parsed.savedAt,
+            });
           } else {
             window.localStorage.removeItem(getPostDraftKey(postDraft.id));
             setRecoverableDraft(null);
@@ -1734,6 +1774,14 @@ export default function AdminDashboardClient({
                                         slug: recoverableDraft.slug ?? prev.slug,
                                         excerpt: recoverableDraft.excerpt ?? prev.excerpt,
                                         content: recoverableDraft.content ?? prev.content,
+                                        ...(recoverableDraft.hasAlignmentFields
+                                          ? {
+                                              textAlignDesktop: recoverableDraft.textAlignDesktop,
+                                              textAlignMobile: recoverableDraft.textAlignMobile,
+                                              textAlignHeadings: recoverableDraft.textAlignHeadings,
+                                              textAlignOverride: recoverableDraft.textAlignOverride,
+                                            }
+                                          : {}),
                                       }
                                     : prev
                                 );
@@ -1989,6 +2037,28 @@ export default function AdminDashboardClient({
                           }}
                           onUploadImage={uploadFile}
                           draftNotice={localDraftNotice}
+                          responsiveAlignment={{
+                            desktop: editingPost.textAlignDesktop,
+                            mobile: editingPost.textAlignMobile,
+                            includeHeadings: editingPost.textAlignHeadings,
+                            overrideInline: editingPost.textAlignOverride,
+                          }}
+                          onChangeResponsiveAlignment={(next) => {
+                            setPostDirty(true);
+                            setEditingPost((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    textAlignDesktop: next.desktop,
+                                    textAlignMobile: next.mobile,
+                                    textAlignHeadings:
+                                      next.includeHeadings === false ? false : undefined,
+                                    textAlignOverride:
+                                      next.overrideInline === true ? true : undefined,
+                                  }
+                                : prev
+                            );
+                          }}
                         />
                       </div>
 

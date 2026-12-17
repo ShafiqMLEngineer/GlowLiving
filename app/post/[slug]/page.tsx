@@ -250,6 +250,12 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
               adsEnabled={adsEnabled}
               targetType="post"
               targetId={post.id}
+              responsiveAlignment={{
+                desktop: post.textAlignDesktop,
+                mobile: post.textAlignMobile,
+                includeHeadings: post.textAlignHeadings,
+                overrideInline: post.textAlignOverride,
+              }}
             />
           </ArticleLightboxRegion>
 

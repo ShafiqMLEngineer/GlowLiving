@@ -69,7 +69,11 @@
         "trending": { "type": "boolean" },
         "seoTitle": { "type": "string", "maxLength": 240 },
         "seoDescription": { "type": "string", "maxLength": 500 },
-        "adsEnabled": { "type": "boolean" }
+        "adsEnabled": { "type": "boolean" },
+        "textAlignDesktop": { "type": "string", "enum": ["left", "center", "right", "justify"] },
+        "textAlignMobile": { "type": "string", "enum": ["left", "center", "right", "justify"] },
+        "textAlignHeadings": { "type": "boolean" },
+        "textAlignOverride": { "type": "boolean" }
       },
       "required": ["id", "slug", "title", "category", "categorySlug", "status", "content"]
     },

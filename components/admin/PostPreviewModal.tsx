@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Monitor, Smartphone, X } from 'lucide-react';
 import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
+import { AlignmentPreviewMode, getResponsiveAlignmentAttrs } from '@/lib/editorUtils';
 import { buildArticleToc } from '@/lib/sanitize';
 import { PostItem, SiteSettings } from '@/types/blog';
 
@@ -17,8 +18,11 @@ export default function PostPreviewModal({
   settings,
   onClose,
 }: PostPreviewModalProps) {
+  const [previewDevice, setPreviewDevice] = useState<AlignmentPreviewMode>('desktop');
+
   useEffect(() => {
     if (!post) return;
+    setPreviewDevice('desktop');
     const prevBodyOverflow = document.body.style.overflow;
     const prevHtmlOverflow = document.documentElement.style.overflow;
     const prevGutter = document.documentElement.style.scrollbarGutter;
@@ -44,6 +48,16 @@ export default function PostPreviewModal({
 
   const { headings, html } = buildArticleToc(post.content || '<p>No content written yet.</p>');
   const tags = Array.isArray(post.tags) ? post.tags : [];
+  const alignmentAttrs = getResponsiveAlignmentAttrs(
+    {
+      desktop: post.textAlignDesktop,
+      mobile: post.textAlignMobile,
+      includeHeadings: post.textAlignHeadings,
+      overrideInline: post.textAlignOverride,
+    },
+    previewDevice
+  );
+  const isMobilePreview = previewDevice === 'mobile';
 
   return (
     <div
@@ -57,30 +71,73 @@ export default function PostPreviewModal({
     >
       <div
         style={{ backgroundColor: settings.blushBg, color: settings.charcoalInk }}
-        className="w-full max-w-3xl rounded-xl shadow-[0_24px_60px_rgba(43,43,43,0.25)] overflow-hidden my-4 sm:my-6 min-w-0"
+        className={`w-full rounded-xl shadow-[0_24px_60px_rgba(43,43,43,0.25)] overflow-hidden my-4 sm:my-6 min-w-0 transition-[max-width] duration-200 ${
+          isMobilePreview ? 'max-w-[400px]' : 'max-w-3xl'
+        }`}
       >
-        <div className="bg-white px-5 py-3.5 border-b border-[#2B2B2B]/10 flex items-center justify-between gap-3 sticky top-0 z-10">
+        <div className="bg-white px-4 sm:px-5 py-3 border-b border-[#2B2B2B]/10 flex flex-wrap items-center justify-between gap-2.5 sticky top-0 z-10">
           <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
             <span className="font-semibold">Article Preview</span>
-            <span className="text-[#6B6266]">·</span>
-            <span
-              className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                post.status === 'draft'
-                  ? 'bg-amber-50 text-amber-800'
-                  : 'bg-emerald-50 text-emerald-800'
-              }`}
-            >
-              {post.status === 'draft' ? 'Draft (Hidden from public)' : 'Published preview'}
-            </span>
+            {!isMobilePreview && (
+              <>
+                <span className="text-[#6B6266]">·</span>
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                    post.status === 'draft'
+                      ? 'bg-amber-50 text-amber-800'
+                      : 'bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  {post.status === 'draft' ? 'Draft (Hidden from public)' : 'Published preview'}
+                </span>
+              </>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-lg bg-[#2B2B2B] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[#8A9A8B] shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>Close Preview</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label="Preview viewport"
+              className="inline-flex items-center border border-[#2B2B2B]/15 rounded-lg p-0.5 bg-[#FAF6F8]"
+            >
+              <button
+                type="button"
+                aria-label="Preview desktop viewport"
+                aria-pressed={previewDevice === 'desktop'}
+                onClick={() => setPreviewDevice('desktop')}
+                className={`px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  previewDevice === 'desktop'
+                    ? 'bg-[#2B2B2B] text-white'
+                    : 'text-[#5A5255] hover:text-[#2B2B2B]'
+                }`}
+              >
+                <Monitor className="w-3 h-3" />
+                <span>Desktop</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Preview mobile viewport"
+                aria-pressed={previewDevice === 'mobile'}
+                onClick={() => setPreviewDevice('mobile')}
+                className={`px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  previewDevice === 'mobile'
+                    ? 'bg-[#2B2B2B] text-white'
+                    : 'text-[#5A5255] hover:text-[#2B2B2B]'
+                }`}
+              >
+                <Smartphone className="w-3 h-3" />
+                <span>Mobile</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Preview"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#2B2B2B] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[#8A9A8B] shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+              {!isMobilePreview && <span>Close Preview</span>}
+            </button>
+          </div>
         </div>
 
         <div className="p-4 sm:p-8 min-w-0">
@@ -140,6 +197,7 @@ export default function PostPreviewModal({
 
               <div
                 className="bb-prose min-w-0"
+                {...alignmentAttrs}
                 dangerouslySetInnerHTML={{ __html: html }}
               />
             </ArticleLightboxRegion>

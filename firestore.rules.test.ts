@@ -86,6 +86,11 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   assert.ok(rules.includes("'targetType'"));
   assert.ok(rules.includes("'targetIds'"));
   assert.ok(rules.includes("'adsEnabled'"));
+  assert.ok(rules.includes("'textAlignDesktop'"));
+  assert.ok(rules.includes("'textAlignMobile'"));
+  assert.ok(rules.includes("'textAlignHeadings'"));
+  assert.ok(rules.includes("'textAlignOverride'"));
+  assert.ok(rules.includes("in ['left', 'center', 'right', 'justify']"));
   for (const slug of CORE_PAGE_SLUGS) {
     assert.ok(rules.includes(`'${slug}'`), `Missing core page protection for ${slug}`);
   }

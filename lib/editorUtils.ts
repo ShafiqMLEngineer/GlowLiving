@@ -246,3 +246,80 @@ export function buildFigureStyle(width: number, align: ImageAlignment): string {
         : 'margin-left: auto; margin-right: auto; text-align: center;';
   return `width: ${w}px; max-width: 100%; ${margin}`;
 }
+
+export type TextAlignmentValue = 'left' | 'center' | 'right' | 'justify';
+export type AlignmentPreviewMode = 'desktop' | 'mobile';
+
+export const TEXT_ALIGNMENT_OPTIONS: readonly TextAlignmentValue[] = [
+  'left',
+  'center',
+  'right',
+  'justify',
+] as const;
+
+export interface ResponsiveTextAlignment {
+  desktop?: TextAlignmentValue;
+  mobile?: TextAlignmentValue;
+  includeHeadings?: boolean;
+  overrideInline?: boolean;
+}
+
+export function normalizeTextAlignment(raw: unknown): TextAlignmentValue | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (
+    normalized === 'left' ||
+    normalized === 'center' ||
+    normalized === 'right' ||
+    normalized === 'justify'
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
+export function hasCustomResponsiveAlignment(config?: ResponsiveTextAlignment | null): boolean {
+  if (!config) return false;
+  return Boolean(
+    normalizeTextAlignment(config.desktop) ||
+      normalizeTextAlignment(config.mobile) ||
+      config.includeHeadings === false ||
+      config.overrideInline === true
+  );
+}
+
+export function getResponsiveAlignmentAttrs(
+  config?: ResponsiveTextAlignment | null,
+  previewMode?: AlignmentPreviewMode
+): Record<string, string> {
+  const desktop = normalizeTextAlignment(config?.desktop);
+  const mobile = normalizeTextAlignment(config?.mobile);
+  const attrs: Record<string, string> = {};
+
+  if (desktop) {
+    attrs['data-align-desktop'] = desktop;
+  }
+  if (mobile) {
+    attrs['data-align-mobile'] = mobile;
+  }
+  if ((desktop || mobile) && config?.includeHeadings === false) {
+    attrs['data-align-headings'] = 'false';
+  }
+  if ((desktop || mobile) && config?.overrideInline === true) {
+    attrs['data-align-override'] = 'true';
+  }
+  if (previewMode === 'desktop' || previewMode === 'mobile') {
+    attrs['data-align-preview'] = previewMode;
+  }
+
+  return attrs;
+}
+
+export function countInlineTextAlignments(html: string): number {
+  if (!html) return 0;
+  const matches = html.match(
+    /<(?:p|h[1-6]|div|blockquote|ul|ol|li|dt|dd)\b[^>]*\bstyle\s*=\s*(?:"[^"]*text-align\s*:[^"]*"|'[^']*text-align\s*:[^']*')/gi
+  );
+  return matches ? matches.length : 0;
+}
+

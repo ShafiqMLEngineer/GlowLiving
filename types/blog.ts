@@ -138,6 +138,7 @@ export interface PostComment {
 }
 
 export type PostStatus = 'published' | 'draft';
+export type TextAlignment = 'left' | 'center' | 'right' | 'justify';
 
 export interface PostItem {
   id: string;
@@ -160,6 +161,10 @@ export interface PostItem {
   seoDescription: string;
   comments: PostComment[];
   adsEnabled?: boolean;
+  textAlignDesktop?: TextAlignment;
+  textAlignMobile?: TextAlignment;
+  textAlignHeadings?: boolean;
+  textAlignOverride?: boolean;
 }
 
 export interface PageItem {

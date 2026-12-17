@@ -2,6 +2,7 @@ import { revalidatePath } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthenticatedRequest, verifyOrigin } from '@/lib/auth';
 import { readDb, slugify, writeDb } from '@/lib/db';
+import { normalizeTextAlignment } from '@/lib/editorUtils';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
 import { PostItem, PostStatus } from '@/types/blog';
 
@@ -73,6 +74,31 @@ export async function POST(req: NextRequest) {
       }
 
       const existing = db.posts[idx];
+      const textAlignDesktop =
+        'textAlignDesktop' in body
+          ? normalizeTextAlignment(body.textAlignDesktop)
+          : normalizeTextAlignment(existing.textAlignDesktop);
+      const textAlignMobile =
+        'textAlignMobile' in body
+          ? normalizeTextAlignment(body.textAlignMobile)
+          : normalizeTextAlignment(existing.textAlignMobile);
+      const textAlignHeadings =
+        'textAlignHeadings' in body
+          ? body.textAlignHeadings === false
+            ? false
+            : undefined
+          : existing.textAlignHeadings === false
+            ? false
+            : undefined;
+      const textAlignOverride =
+        'textAlignOverride' in body
+          ? body.textAlignOverride === true
+            ? true
+            : undefined
+          : existing.textAlignOverride === true
+            ? true
+            : undefined;
+
       const updated: PostItem = {
         ...existing,
         title,
@@ -97,6 +123,15 @@ export async function POST(req: NextRequest) {
         seoTitle: (body.seoTitle || `${title} | ${db.settings.siteTitle}`).trim(),
         seoDescription: (body.seoDescription || body.excerpt || existing.excerpt || '').trim(),
       };
+      if (textAlignDesktop) updated.textAlignDesktop = textAlignDesktop;
+      else delete updated.textAlignDesktop;
+      if (textAlignMobile) updated.textAlignMobile = textAlignMobile;
+      else delete updated.textAlignMobile;
+      if (textAlignHeadings === false) updated.textAlignHeadings = false;
+      else delete updated.textAlignHeadings;
+      if (textAlignOverride === true) updated.textAlignOverride = true;
+      else delete updated.textAlignOverride;
+
       db.posts[idx] = updated;
       await writeDb(db);
       revalidatePath('/', 'layout');
@@ -130,6 +165,13 @@ export async function POST(req: NextRequest) {
       seoDescription: (body.seoDescription || body.excerpt || '').trim(),
       comments: [],
     };
+    const createdAlignDesktop = normalizeTextAlignment(body.textAlignDesktop);
+    const createdAlignMobile = normalizeTextAlignment(body.textAlignMobile);
+    if (createdAlignDesktop) created.textAlignDesktop = createdAlignDesktop;
+    if (createdAlignMobile) created.textAlignMobile = createdAlignMobile;
+    if (body.textAlignHeadings === false) created.textAlignHeadings = false;
+    if (body.textAlignOverride === true) created.textAlignOverride = true;
+
     db.posts = [created, ...db.posts];
     await writeDb(db);
     revalidatePath('/', 'layout');

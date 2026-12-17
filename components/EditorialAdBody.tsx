@@ -1,6 +1,7 @@
 import React from 'react';
 import AdSlot from '@/components/AdSlot';
 import { filterBannerAdsForSlot, getBetweenParagraphIndices } from '@/lib/adTargeting';
+import { getResponsiveAlignmentAttrs, ResponsiveTextAlignment } from '@/lib/editorUtils';
 import { splitEditorialHtmlForAds } from '@/lib/sanitize';
 import { BannerAdItem } from '@/types/blog';
 
@@ -11,6 +12,7 @@ interface EditorialAdBodyProps {
   adsEnabled: boolean;
   targetType: 'post' | 'page';
   targetId: string;
+  responsiveAlignment?: ResponsiveTextAlignment;
 }
 
 export default function EditorialAdBody({
@@ -20,8 +22,10 @@ export default function EditorialAdBody({
   adsEnabled,
   targetType,
   targetId,
+  responsiveAlignment,
 }: EditorialAdBodyProps) {
   const context = { targetType, targetId };
+  const alignmentAttrs = getResponsiveAlignmentAttrs(responsiveAlignment);
 
   const hasMiddleTargetedOrInArticle =
     adsEnabled &&
@@ -53,7 +57,11 @@ export default function EditorialAdBody({
       {segments.map((seg, idx) => (
         <React.Fragment key={`seg-${idx}`}>
           {seg.html && (
-            <div className="bb-prose" dangerouslySetInnerHTML={{ __html: seg.html }} />
+            <div
+              className="bb-prose"
+              {...alignmentAttrs}
+              dangerouslySetInnerHTML={{ __html: seg.html }}
+            />
           )}
 
           {typeof seg.afterParagraph === 'number' && (

@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -17,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import { isConfiguredAdminEmail } from '@/lib/adminConfig';
 import { uploadToCloudinary, uploadToCloudinaryWithMeta } from '@/lib/cloudinary';
+import { normalizeTextAlignment } from '@/lib/editorUtils';
 import { auth, db as firestoreDb } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
@@ -243,7 +245,7 @@ function cleanSettingsForFirestore(
 }
 
 function cleanPostForFirestore(post: PostItem): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     id: post.id,
     slug: post.slug.slice(0, SCHEMA_LIMITS.slugMax),
     title: post.title.slice(0, SCHEMA_LIMITS.titleMax),
@@ -265,6 +267,13 @@ function cleanPostForFirestore(post: PostItem): Record<string, unknown> {
     comments: Array.isArray(post.comments) ? post.comments.slice(0, 50) : [],
     adsEnabled: post.adsEnabled !== false,
   };
+  const alignDesktop = normalizeTextAlignment(post.textAlignDesktop);
+  const alignMobile = normalizeTextAlignment(post.textAlignMobile);
+  if (alignDesktop) payload.textAlignDesktop = alignDesktop;
+  if (alignMobile) payload.textAlignMobile = alignMobile;
+  if (post.textAlignHeadings === false) payload.textAlignHeadings = false;
+  if (post.textAlignOverride === true) payload.textAlignOverride = true;
+  return payload;
 }
 
 function cleanCategoryForFirestore(cat: CategoryItem): Record<string, unknown> {
@@ -828,6 +837,31 @@ export async function savePostToFirestore(
     uniqueSlug = `${validated.slug}-${suffix++}`;
   }
 
+  const textAlignDesktop =
+    'textAlignDesktop' in draft
+      ? normalizeTextAlignment(draft.textAlignDesktop)
+      : normalizeTextAlignment(existing?.textAlignDesktop);
+  const textAlignMobile =
+    'textAlignMobile' in draft
+      ? normalizeTextAlignment(draft.textAlignMobile)
+      : normalizeTextAlignment(existing?.textAlignMobile);
+  const textAlignHeadings =
+    'textAlignHeadings' in draft
+      ? draft.textAlignHeadings === false
+        ? false
+        : undefined
+      : existing?.textAlignHeadings === false
+        ? false
+        : undefined;
+  const textAlignOverride =
+    'textAlignOverride' in draft
+      ? draft.textAlignOverride === true
+        ? true
+        : undefined
+      : existing?.textAlignOverride === true
+        ? true
+        : undefined;
+
   const savedPost: PostItem = {
     id: validated.id,
     slug: uniqueSlug,
@@ -853,6 +887,10 @@ export async function savePostToFirestore(
     seoDescription: (draft.seoDescription || draft.excerpt || existing?.excerpt || '').trim(),
     comments: existing?.comments || draft.comments || [],
     adsEnabled: draft.adsEnabled ?? existing?.adsEnabled ?? true,
+    ...(textAlignDesktop ? { textAlignDesktop } : {}),
+    ...(textAlignMobile ? { textAlignMobile } : {}),
+    ...(textAlignHeadings === false ? { textAlignHeadings: false } : {}),
+    ...(textAlignOverride === true ? { textAlignOverride: true } : {}),
   };
 
   const firestorePayload = cleanPostForFirestore(savedPost);
@@ -861,10 +899,18 @@ export async function savePostToFirestore(
     if (isExplicitEdit && existing) {
       const prevClean = cleanPostForFirestore(existing);
       const diff: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(firestorePayload)) {
+      const allKeys = new Set([...Object.keys(firestorePayload), ...Object.keys(prevClean)]);
+      for (const key of allKeys) {
         if (key === 'updatedAt' || key === 'comments') continue;
-        if (JSON.stringify(value) !== JSON.stringify(prevClean[key])) {
-          diff[key] = value;
+        const hasNext = Object.prototype.hasOwnProperty.call(firestorePayload, key);
+        const hasPrev = Object.prototype.hasOwnProperty.call(prevClean, key);
+        if (!hasNext && hasPrev) {
+          diff[key] = deleteField();
+        } else if (
+          hasNext &&
+          (!hasPrev || JSON.stringify(firestorePayload[key]) !== JSON.stringify(prevClean[key]))
+        ) {
+          diff[key] = firestorePayload[key];
         }
       }
       if (Object.keys(diff).length === 0) {
@@ -881,8 +927,19 @@ export async function savePostToFirestore(
         }
       }
     } else if (isExplicitEdit) {
+      const explicitPayload: Record<string, unknown> = { ...firestorePayload };
+      for (const key of [
+        'textAlignDesktop',
+        'textAlignMobile',
+        'textAlignHeadings',
+        'textAlignOverride',
+      ] as const) {
+        if (key in draft && !Object.prototype.hasOwnProperty.call(firestorePayload, key)) {
+          explicitPayload[key] = deleteField();
+        }
+      }
       try {
-        await updateDoc(postRef, firestorePayload);
+        await updateDoc(postRef, explicitPayload);
       } catch (err) {
         if (isFirestoreNotFoundError(err)) {
           await setDoc(postRef, firestorePayload);
