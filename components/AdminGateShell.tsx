@@ -16,40 +16,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { isConfiguredAdminEmail } from '@/lib/adminConfig';
+import { mapFirebaseAuthError } from '@/lib/authErrors';
 import { useFirebase } from '@/lib/firebaseProvider';
-
-function mapFirebaseAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
-  const msg = err instanceof Error ? err.message : String(err || '');
-  const combined = `${code} ${msg}`;
-
-  if (msg === 'Unauthorized access') {
-    return 'Unauthorized access';
-  }
-  if (combined.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is currently disabled in Firebase Console. Enable Email/Password under Authentication → Sign-in method.';
-  }
-  if (
-    combined.includes('auth/invalid-credential') ||
-    combined.includes('auth/wrong-password') ||
-    combined.includes('auth/user-not-found')
-  ) {
-    return 'Invalid email or password. Verify your administrator credentials in Firebase Authentication and try again.';
-  }
-  if (combined.includes('auth/invalid-email')) {
-    return 'Please enter a valid email address.';
-  }
-  if (combined.includes('auth/too-many-requests')) {
-    return 'Too many failed sign-in attempts. Please wait a few minutes or use Forgot password.';
-  }
-  if (combined.includes('auth/network-request-failed')) {
-    return 'Network error while contacting Firebase Authentication. Please check your connection.';
-  }
-  return msg || 'Unable to sign in.';
-}
 
 export default function AdminGateShell() {
   const router = useRouter();

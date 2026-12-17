@@ -167,6 +167,50 @@ export interface PostItem {
   textAlignOverride?: boolean;
 }
 
+export type PostDraftStatus = 'editing' | 'pending_publish';
+
+export type DraftSaveStatus =
+  | 'idle'
+  | 'saving'
+  | 'saved'
+  | 'retrying'
+  | 'session_expired';
+
+export interface PostDraft {
+  id: string;
+  blogId: string | null;
+  ownerUid: string;
+  ownerEmail: string;
+  draftStatus: PostDraftStatus;
+  version: number;
+  clientUpdatedAt: number;
+  lastSavedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  title: string;
+  slug: string;
+  postStatus: PostStatus;
+  category: string;
+  categorySlug: string;
+  tags: string[];
+  excerpt: string;
+  content: string;
+  imageUrl: string;
+  author: string;
+  publishedAt: string;
+  readTime: string;
+  featuredInSlider: boolean;
+  trending: boolean;
+  seoTitle: string;
+  seoDescription: string;
+  adsEnabled: boolean;
+  textAlignDesktop?: TextAlignment;
+  textAlignMobile?: TextAlignment;
+  textAlignHeadings?: boolean;
+  textAlignOverride?: boolean;
+  basePostUpdatedAt?: string;
+}
+
 export interface PageItem {
   id: string;
   slug: string;

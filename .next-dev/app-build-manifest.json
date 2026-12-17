@@ -1,9 +1,9 @@
 {
   "pages": {
-    "/page": [
+    "/verify-autosave-tmp/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/page.js"
+      "static/chunks/app/verify-autosave-tmp/page.js"
     ],
     "/layout": [
       "static/chunks/webpack.js",
@@ -16,15 +16,10 @@
       "static/chunks/main-app.js",
       "static/chunks/app/not-found.js"
     ],
-    "/verify-align-tmp/page": [
+    "/decoradmin/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/verify-align-tmp/page.js"
-    ],
-    "/post/[slug]/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/post/[slug]/page.js"
+      "static/chunks/app/decoradmin/page.js"
     ]
   }
 }

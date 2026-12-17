@@ -414,6 +414,7 @@ export function ImageInspectorBar({
           />
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onToggleLock}
             aria-label={lockAspect ? 'Unlock aspect ratio' : 'Lock aspect ratio'}
             aria-pressed={lockAspect}
@@ -450,6 +451,7 @@ export function ImageInspectorBar({
             <button
               key={pct}
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyPercent(pct)}
               className="px-1.5 py-1 rounded text-[11px] bg-white border border-[#2B2B2B]/12 hover:bg-[#FCE4EC]/60 cursor-pointer tabular-nums"
               title={`Set width to ${pct}% of content area`}
@@ -459,6 +461,7 @@ export function ImageInspectorBar({
           ))}
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onResetSize}
             aria-label="Reset image to original size"
             title="Reset to original size"
@@ -484,6 +487,7 @@ export function ImageInspectorBar({
               <button
                 key={item.id}
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onChangeAlign(item.id)}
                 aria-label={item.label}
                 aria-pressed={active}
@@ -506,6 +510,7 @@ export function ImageInspectorBar({
           </span>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onDelete}
             aria-label="Remove selected image"
             title="Remove image"
@@ -515,6 +520,7 @@ export function ImageInspectorBar({
           </button>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onClose}
             aria-label="Done editing image"
             title="Deselect image"

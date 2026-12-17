@@ -170,6 +170,65 @@ service cloud.firestore {
         && (!('textAlignOverride' in data) || data.textAlignOverride is bool);
     }
 
+    function isValidPostDraft(data, draftId) {
+      return data.keys().hasAll([
+          'id', 'blogId', 'ownerUid', 'ownerEmail', 'draftStatus',
+          'version', 'clientUpdatedAt', 'lastSavedAt', 'createdAt', 'updatedAt',
+          'title', 'slug', 'postStatus', 'category', 'categorySlug', 'tags',
+          'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
+          'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled'
+        ])
+        && data.keys().hasOnly([
+          'id', 'blogId', 'ownerUid', 'ownerEmail', 'draftStatus',
+          'version', 'clientUpdatedAt', 'lastSavedAt', 'createdAt', 'updatedAt',
+          'title', 'slug', 'postStatus', 'category', 'categorySlug', 'tags',
+          'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
+          'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled',
+          'textAlignDesktop', 'textAlignMobile', 'textAlignHeadings',
+          'textAlignOverride', 'basePostUpdatedAt'
+        ])
+        && data.id == draftId
+        && isValidId(data.id)
+        && (data.blogId == null || isValidId(data.blogId))
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isReqString(data, 'ownerEmail', 3, 120)
+        && data.draftStatus in ['editing', 'pending_publish']
+        && data.version is int
+        && data.version >= 1
+        && data.version <= 1000000000
+        && data.clientUpdatedAt is int
+        && data.clientUpdatedAt >= 1000000000000
+        && data.clientUpdatedAt <= 9999999999999
+        && data.lastSavedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isReqString(data, 'title', 0, 240)
+        && isReqString(data, 'slug', 0, 180)
+        && data.postStatus in ['published', 'draft']
+        && isReqString(data, 'category', 0, 80)
+        && isReqString(data, 'categorySlug', 0, 100)
+        && data.tags is list
+        && data.tags.size() <= 20
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        && isReqString(data, 'excerpt', 0, 1000)
+        && isReqString(data, 'content', 0, 200000)
+        && isReqString(data, 'imageUrl', 0, 2000)
+        && isReqString(data, 'author', 0, 100)
+        && isReqString(data, 'publishedAt', 0, 40)
+        && isReqString(data, 'readTime', 0, 40)
+        && data.featuredInSlider is bool
+        && data.trending is bool
+        && isReqString(data, 'seoTitle', 0, 240)
+        && isReqString(data, 'seoDescription', 0, 500)
+        && data.adsEnabled is bool
+        && (!('textAlignDesktop' in data) || data.textAlignDesktop in ['left', 'center', 'right', 'justify'])
+        && (!('textAlignMobile' in data) || data.textAlignMobile in ['left', 'center', 'right', 'justify'])
+        && (!('textAlignHeadings' in data) || data.textAlignHeadings is bool)
+        && (!('textAlignOverride' in data) || data.textAlignOverride is bool)
+        && isOptString(data, 'basePostUpdatedAt', 40);
+    }
+
     function isValidComment(data, postId, commentId) {
       return data.keys().hasAll(['id', 'postId', 'author', 'date', 'body', 'createdAt'])
         && data.keys().hasOnly(['id', 'postId', 'author', 'date', 'body', 'createdAt'])
@@ -315,7 +374,7 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow get: if isValidId(postId) && (existing().status == 'published' || isAdmin());
+      allow get: if isValidId(postId) && ((resource != null && existing().status == 'published') || isAdmin());
       allow list: if resource.data.status == 'published' || isAdmin();
       allow create: if isAdmin() && isValidId(postId) && isValidPost(incoming(), postId);
       allow update: if isAdmin() && isValidId(postId)
@@ -338,6 +397,50 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin() && isValidId(postId) && isValidId(commentId);
       }
+    }
+
+    match /postDrafts/{draftId} {
+      allow get: if isSignedIn()
+        && isValidId(draftId)
+        && isAdmin()
+        && (resource == null || existing().ownerUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && isAdmin()
+        && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(draftId)
+        && isValidPostDraft(incoming(), draftId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastSavedAt == request.time
+        && isAdmin()
+        && (incoming().blogId == null || exists(/databases/$(database)/documents/posts/$(incoming().blogId)));
+      allow update: if isSignedIn()
+        && isValidId(draftId)
+        && isValidPostDraft(incoming(), draftId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && incoming().blogId == existing().blogId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().lastSavedAt == request.time
+        && existing().version is int
+        && incoming().version > existing().version
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'draftStatus', 'version', 'clientUpdatedAt', 'lastSavedAt', 'updatedAt',
+          'title', 'slug', 'postStatus', 'category', 'categorySlug', 'tags',
+          'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
+          'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled',
+          'textAlignDesktop', 'textAlignMobile', 'textAlignHeadings',
+          'textAlignOverride', 'basePostUpdatedAt', 'ownerEmail'
+        ])
+        && isAdmin();
+      allow delete: if isSignedIn()
+        && isValidId(draftId)
+        && isAdmin()
+        && existing().ownerUid == request.auth.uid;
     }
 
     match /pages/{pageId} {

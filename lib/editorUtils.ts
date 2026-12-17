@@ -323,3 +323,54 @@ export function countInlineTextAlignments(html: string): number {
   return matches ? matches.length : 0;
 }
 
+export function reconcileEditorHtmlSync(params: {
+  value: string;
+  lastEmitted: string;
+  pendingEmits: readonly string[];
+  domHtml: string;
+  exitedSourceMode: boolean;
+}): { shouldWriteDom: boolean; nextPendingEmits: string[] } {
+  const { value, lastEmitted, pendingEmits, domHtml, exitedSourceMode } = params;
+  if (exitedSourceMode) {
+    return { shouldWriteDom: true, nextPendingEmits: [] };
+  }
+  if (value === lastEmitted) {
+    return { shouldWriteDom: false, nextPendingEmits: [] };
+  }
+  const pendingIdx = pendingEmits.lastIndexOf(value);
+  if (pendingIdx !== -1) {
+    return {
+      shouldWriteDom: false,
+      nextPendingEmits: pendingEmits.slice(pendingIdx + 1),
+    };
+  }
+  if (domHtml === value) {
+    return { shouldWriteDom: false, nextPendingEmits: [] };
+  }
+  return { shouldWriteDom: true, nextPendingEmits: [] };
+}
+
+export function shouldIgnoreBlurSelection(params: {
+  prevValid: boolean;
+  prevCollapsed: boolean;
+  prevAtRootStart: boolean;
+  nextCollapsed: boolean;
+  nextAtRootStart: boolean;
+}): boolean {
+  if (!params.prevValid) return false;
+  if (!params.prevCollapsed && params.nextCollapsed) return true;
+  if (params.nextAtRootStart && !params.prevAtRootStart) return true;
+  return false;
+}
+
+export function areEditorFormatsEqual<T extends object>(a: T, b: T): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a) as (keyof T)[];
+  const keysB = Object.keys(b) as (keyof T)[];
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+

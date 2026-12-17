@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignJustify,
@@ -78,6 +78,7 @@ export function ColorPickerPopover({
         <span className="text-[11px] font-semibold text-[#2B2B2B]">{title}</span>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onClose}
           aria-label={`Close ${title.toLowerCase()}`}
           className="p-0.5 rounded hover:bg-[#FFF0F5] cursor-pointer"
@@ -91,6 +92,7 @@ export function ColorPickerPopover({
           <button
             key={hex}
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               onApply(hex);
               onClose();
@@ -137,6 +139,7 @@ export function ColorPickerPopover({
         />
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => handleApplyHex()}
           className="px-2 py-1 rounded bg-[#2B2B2B] text-white text-[11px] font-medium cursor-pointer hover:bg-[#8A9A8B]"
         >
@@ -148,6 +151,7 @@ export function ColorPickerPopover({
 
       <button
         type="button"
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           onClear();
           onClose();
@@ -184,6 +188,7 @@ export function TablePickerPopover({ onInsert, onClose }: TablePickerPopoverProp
         <span className="text-[11px] font-semibold text-[#2B2B2B]">Insert Table</span>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onClose}
           aria-label="Close insert table dialog"
           className="p-0.5 rounded hover:bg-[#FFF0F5] cursor-pointer"
@@ -234,6 +239,7 @@ export function TablePickerPopover({ onInsert, onClose }: TablePickerPopoverProp
 
       <button
         type="button"
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           onInsert(clampRows(rows), clampCols(cols), includeHeader);
           onClose();
@@ -263,6 +269,7 @@ export function SpecialCharsPopover({ onSelect, onClose }: SpecialCharsPopoverPr
         <span className="text-[11px] font-semibold text-[#2B2B2B]">Special Characters</span>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onClose}
           aria-label="Close special characters"
           className="p-0.5 rounded hover:bg-[#FFF0F5] cursor-pointer"
@@ -275,6 +282,7 @@ export function SpecialCharsPopover({ onSelect, onClose }: SpecialCharsPopoverPr
           <button
             key={item.char}
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               onSelect(item.char);
               onClose();
@@ -318,10 +326,23 @@ export function LinkBar({
   onRemove,
   onCancel,
 }: LinkBarProps) {
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const input = urlInputRef.current;
+    if (!input) return;
+    try {
+      input.focus({ preventScroll: true });
+    } catch {
+      input.focus();
+    }
+  }, []);
+
   return (
     <div className="px-3 py-2 bg-[#FFF0F5]/75 border-b border-[#2B2B2B]/12 space-y-2 relative z-10">
       <div className="flex flex-wrap items-center gap-2">
         <input
+          ref={urlInputRef}
           type="url"
           value={url}
           onChange={(e) => onChangeUrl(e.target.value)}
@@ -336,7 +357,6 @@ export function LinkBar({
           }}
           placeholder="https://example.com or /post/slug"
           aria-label="Link URL"
-          autoFocus
           className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-[#2B2B2B]/15 text-xs bg-white outline-none focus:border-[#8A9A8B]"
         />
         <input

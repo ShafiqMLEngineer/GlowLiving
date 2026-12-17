@@ -94,4 +94,35 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   for (const slug of CORE_PAGE_SLUGS) {
     assert.ok(rules.includes(`'${slug}'`), `Missing core page protection for ${slug}`);
   }
+  assert.ok(
+    rules.includes("((resource != null && existing().status == 'published') || isAdmin())"),
+    'posts allow get must guard existing().status with resource != null for admin transactions on new posts'
+  );
+  assert.ok(rules.includes('match /postDrafts/{draftId}'));
+  assert.ok(rules.includes('function isValidPostDraft(data, draftId)'));
+  assert.ok(rules.includes('(resource == null || existing().ownerUid == request.auth.uid)'));
+  assert.ok(rules.includes('resource.data.ownerUid == request.auth.uid'));
+  assert.ok(rules.includes('incoming().version > existing().version'));
+  assert.ok(rules.includes('incoming().createdAt == existing().createdAt'));
+  assert.ok(rules.includes('incoming().updatedAt == request.time'));
+  assert.ok(rules.includes('incoming().lastSavedAt == request.time'));
+  assert.ok(rules.includes('incoming().blogId == existing().blogId'));
+  assert.ok(
+    rules.includes('exists(/databases/$(database)/documents/posts/$(incoming().blogId))'),
+    'postDrafts create must verify parent post exists when blogId is non-null'
+  );
+});
+
+test('firebase-blueprint.json defines PostDraft entity and /postDrafts/{draftId} collection', () => {
+  const blueprint = JSON.parse(fs.readFileSync('firebase-blueprint.json', 'utf8')) as {
+    entities?: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+    firestore?: Record<string, { schema?: unknown }>;
+  };
+  const entity = blueprint.entities?.PostDraft;
+  assert.ok(entity, 'Missing PostDraft entity in firebase-blueprint.json');
+  assert.ok(entity.required?.includes('ownerUid'));
+  assert.ok(entity.required?.includes('version'));
+  assert.ok(entity.required?.includes('clientUpdatedAt'));
+  assert.ok(entity.required?.includes('blogId'));
+  assert.ok(blueprint.firestore?.['/postDrafts/{draftId}'], 'Missing /postDrafts/{draftId} collection');
 });

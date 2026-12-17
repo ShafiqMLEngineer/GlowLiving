@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Compass,
   Database,
   ExternalLink,
@@ -21,6 +22,7 @@ import {
   Menu,
   MessageSquare,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Settings,
@@ -30,7 +32,35 @@ import {
   X,
 } from 'lucide-react';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
+import DraftStatusBadge from '@/components/admin/DraftStatusBadge';
 import { useFirebase } from '@/lib/firebaseProvider';
+import { ResponsiveTextAlignment } from '@/lib/editorUtils';
+import {
+  applyDraftSnapshotToPost,
+  buildPostDraftId,
+  clearActiveEditorSession,
+  computeDraftFingerprint,
+  createInitialDraftSaveState,
+  createNewPostDraftId,
+  DraftAutosaveController,
+  DraftSaveState,
+  extractDraftSnapshot,
+  formatDraftSavedTime,
+  getPostDraftTimestampMs,
+  hasMeaningfulDraftContent,
+  isAuthOrSessionError,
+  listLocalDrafts,
+  LocalPostDraftRecord,
+  PostDraftSnapshot,
+  readActiveEditorSession,
+  readLegacyLocalDraft,
+  readLocalDraft,
+  reconcileDraftRecovery,
+  removeLegacyLocalDraft,
+  removeLocalDraft,
+  writeActiveEditorSession,
+  writeLocalDraft,
+} from '@/lib/draftAutosave';
 import { getFriendlyFirestoreErrorMessage } from '@/lib/firestoreErrors';
 import { NAV_BROADCAST_CHANNEL, NAV_UPDATED_EVENT } from '@/lib/navUtils';
 import {
@@ -43,9 +73,11 @@ import {
   deleteNewsletterSubscriberFromFirestore,
   deletePageFromFirestore,
   deletePostCommentFromFirestore,
+  deletePostDraftFromFirestore,
   deletePostFromFirestore,
   deleteTagFromFirestore,
   fetchAdminDatabaseFromFirestore,
+  fetchAdminPostDraftsFromFirestore,
   fetchPostByIdFromFirestore,
   migrateJsonToFirestore,
   migratePublicImagesToCloudinary,
@@ -54,6 +86,7 @@ import {
   saveBannerAdToFirestore,
   saveCategoryToFirestore,
   savePageToFirestore,
+  savePostDraftToFirestore,
   savePostToFirestore,
   SubscriberRecord,
   toggleBannerAdInFirestore,
@@ -69,10 +102,10 @@ import {
   LayoutSettings,
   NavLinkItem,
   PageItem,
+  PostDraft,
   PostItem,
   PostStatus,
   SiteSettings,
-  TextAlignment,
 } from '@/types/blog';
 
 const PanelLoadingFallback = () => (
@@ -126,6 +159,19 @@ interface PendingConfirm {
   action: () => Promise<void> | void;
 }
 
+interface DraftRecoveryBannerState {
+  kind: 'auto_restored' | 'local_unsynced' | 'available';
+  source: 'database' | 'local';
+  savedAt: number;
+  version: number;
+  snapshot: PostDraftSnapshot;
+  remoteFallback?: {
+    snapshot: PostDraftSnapshot;
+    version: number;
+    savedAt: number;
+  } | null;
+}
+
 interface AdminDashboardClientProps {
   seedData: BlogDatabase;
   initialAdsTxt: string;
@@ -134,6 +180,8 @@ interface AdminDashboardClientProps {
     email: string;
   };
   authToken: string | null;
+  sessionLocked?: boolean;
+  onSessionExpired?: (reason?: string) => void;
   onServerLogout: () => Promise<void>;
 }
 
@@ -143,6 +191,8 @@ export default function AdminDashboardClient({
   localMediaFiles,
   adminMeta,
   authToken,
+  sessionLocked = false,
+  onSessionExpired,
   onServerLogout,
 }: AdminDashboardClientProps) {
   const {
@@ -187,20 +237,15 @@ export default function AdminDashboardClient({
   const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
   const [previewPost, setPreviewPost] = useState<Partial<PostItem> | null>(null);
   const [showMediaPickerForPost, setShowMediaPickerForPost] = useState(false);
-  const [localDraftNotice, setLocalDraftNotice] = useState<string | null>(null);
-  const [recoverableDraft, setRecoverableDraft] = useState<{
-    title?: string;
-    slug?: string;
-    excerpt?: string;
-    content?: string;
-    tagsInput?: string;
-    textAlignDesktop?: TextAlignment;
-    textAlignMobile?: TextAlignment;
-    textAlignHeadings?: boolean;
-    textAlignOverride?: boolean;
-    hasAlignmentFields?: boolean;
-    savedAt: number;
-  } | null>(null);
+  const [adminDrafts, setAdminDrafts] = useState<PostDraft[]>([]);
+  const [adminDraftsLoaded, setAdminDraftsLoaded] = useState(false);
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [draftSaveState, setDraftSaveState] = useState<DraftSaveState>(() =>
+    createInitialDraftSaveState()
+  );
+  const [draftRecoveryBanner, setDraftRecoveryBanner] =
+    useState<DraftRecoveryBannerState | null>(null);
+  const [localDraftsRevision, setLocalDraftsRevision] = useState(0);
 
   // Category & Tag editor state
   const [editingCategory, setEditingCategory] = useState<Partial<CategoryItem> | null>(null);
@@ -229,6 +274,25 @@ export default function AdminDashboardClient({
   const router = useRouter();
   const saveSettingsLockRef = useRef(false);
   const savePostLockRef = useRef(false);
+  const draftControllerRef = useRef<DraftAutosaveController | null>(null);
+  const editingPostRef = useRef<Partial<PostItem> | null>(null);
+  const editingDraftIdRef = useRef<string | null>(null);
+  const baselineFingerprintRef = useRef<string | null>(null);
+  const dbRef = useRef<BlogDatabase | null>(null);
+  const settingsDraftRef = useRef<SiteSettings | null>(null);
+  const adminDraftsRef = useRef<PostDraft[]>([]);
+  const sessionLockedRef = useRef<boolean>(sessionLocked);
+  const onSessionExpiredRef = useRef(onSessionExpired);
+  const didCheckActiveSessionRef = useRef(false);
+  const prevSessionLockedRef = useRef<boolean>(sessionLocked);
+
+  editingPostRef.current = editingPost;
+  editingDraftIdRef.current = editingDraftId;
+  dbRef.current = db;
+  settingsDraftRef.current = settingsDraft;
+  adminDraftsRef.current = adminDrafts;
+  sessionLockedRef.current = sessionLocked;
+  onSessionExpiredRef.current = onSessionExpired;
 
   const showNotice = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -271,50 +335,78 @@ export default function AdminDashboardClient({
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadAdminData = useCallback(async () => {
-    if (!authReady || !isAdminUser || !user?.emailVerified) {
-      setDb((prev) => prev || seedData);
-      setSettingsDraft((prev) => prev || seedData.settings);
-      setAdsTxt((prev) => prev || initialAdsTxt);
-      setLoadingDb(false);
-      return;
-    }
+  const loadAdminData = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!authReady || !isAdminUser || !user?.emailVerified) {
+        if (!dbRef.current) {
+          setDb((prev) => prev || seedData);
+          setSettingsDraft((prev) => prev || seedData.settings);
+          setAdsTxt((prev) => prev || initialAdsTxt);
+        }
+        setLoadingDb(false);
+        return;
+      }
 
-    setLoadingDb(true);
-    try {
-      const remote = await fetchAdminDatabaseFromFirestore(seedData);
-      setFirestoreSeeded(remote.seeded);
-      setDb(remote.db);
-      setSettingsDraft(remote.db.settings);
-      setSubscribers(remote.subscribers);
-      setAdsTxt(remote.adsTxt || initialAdsTxt);
-      setMediaFiles((prev) =>
-        collectKnownMediaUrls(
-          remote.db.posts,
-          remote.db.settings,
-          remote.db.categories,
-          [...prev, ...localMediaFiles]
-        )
-      );
-    } catch (err) {
-      console.error('[AdminDashboard] Failed to load Firestore database:', err);
-      setDb((prev) => prev || seedData);
-      setSettingsDraft((prev) => prev || seedData.settings);
-      setAdsTxt((prev) => prev || initialAdsTxt);
-      showNotice(
-        getFriendlyFirestoreErrorMessage(err, 'Could not load dashboard data from Firestore.'),
-        'error'
-      );
-    } finally {
-      setLoadingDb(false);
-    }
-  }, [authReady, initialAdsTxt, isAdminUser, localMediaFiles, seedData, showNotice, user?.emailVerified]);
+      const silent = Boolean(options?.silent && dbRef.current);
+      if (!silent && !dbRef.current) {
+        setLoadingDb(true);
+      }
+
+      try {
+        const [remote, remoteDrafts] = await Promise.all([
+          fetchAdminDatabaseFromFirestore(seedData),
+          fetchAdminPostDraftsFromFirestore().catch((draftErr) => {
+            console.warn('[AdminDashboard] Could not load autosaved drafts:', draftErr);
+            return null;
+          }),
+        ]);
+        setFirestoreSeeded(remote.seeded);
+        setDb(remote.db);
+        if (!silent || !settingsDraftRef.current) {
+          setSettingsDraft(remote.db.settings);
+          setAdsTxt(remote.adsTxt || initialAdsTxt);
+        }
+        setSubscribers(remote.subscribers);
+        if (remoteDrafts !== null) {
+          setAdminDrafts(remoteDrafts);
+        }
+        setAdminDraftsLoaded(true);
+        setMediaFiles((prev) =>
+          collectKnownMediaUrls(
+            remote.db.posts,
+            remote.db.settings,
+            remote.db.categories,
+            [...prev, ...localMediaFiles]
+          )
+        );
+      } catch (err) {
+        console.error('[AdminDashboard] Failed to load Firestore database:', err);
+        if (dbRef.current && isAuthOrSessionError(err)) {
+          onSessionExpiredRef.current?.(
+            'Your administrator session expired. Please sign in again to continue.'
+          );
+          return;
+        }
+        setDb((prev) => prev || seedData);
+        setSettingsDraft((prev) => prev || seedData.settings);
+        setAdsTxt((prev) => prev || initialAdsTxt);
+        setAdminDraftsLoaded(true);
+        showNotice(
+          getFriendlyFirestoreErrorMessage(err, 'Could not load dashboard data from Firestore.'),
+          'error'
+        );
+      } finally {
+        setLoadingDb(false);
+      }
+    },
+    [authReady, initialAdsTxt, isAdminUser, localMediaFiles, seedData, showNotice, user?.emailVerified]
+  );
 
   useEffect(() => {
     if (!authReady) return;
     if (isAdminUser && user?.emailVerified) {
-      loadAdminData();
-    } else {
+      void loadAdminData({ silent: Boolean(dbRef.current) });
+    } else if (!dbRef.current) {
       setDb((prev) => prev || seedData);
       setSettingsDraft((prev) => prev || seedData.settings);
       setAdsTxt((prev) => prev || initialAdsTxt);
@@ -322,6 +414,16 @@ export default function AdminDashboardClient({
   }, [authReady, isAdminUser, initialAdsTxt, loadAdminData, seedData, user?.emailVerified]);
 
   const handleLogout = async () => {
+    const ctrl = draftControllerRef.current;
+    if (ctrl) {
+      ctrl.flushLocalNow();
+      await Promise.race([
+        ctrl.flushNow('logout').catch(() => false),
+        new Promise((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
+      ctrl.dispose();
+      draftControllerRef.current = null;
+    }
     clearVerifiedAdminCache();
     setDb(null);
     setSettingsDraft(null);
@@ -490,148 +592,599 @@ export default function AdminDashboardClient({
     }
   };
 
-  // --- POSTS HANDLERS ---
-  const getPostDraftKey = (postId?: string) => `glow_draft_post_${postId || 'new'}`;
-
-  const clearLocalPostDraft = useCallback((postId?: string) => {
-    try {
-      window.localStorage.removeItem(getPostDraftKey(postId));
-    } catch {
-      // Ignore storage quota/availability errors
+  // --- POSTS & AUTOMATIC DRAFT HANDLERS ---
+  const localDraftNotice = useMemo(() => {
+    if (draftSaveState.status === 'session_expired') {
+      return 'Session expired — saved locally in this browser';
     }
-    setLocalDraftNotice(null);
-    setRecoverableDraft(null);
+    if (draftSaveState.status === 'retrying') {
+      return 'Save failed — retrying automatically (backed up locally)';
+    }
+    if (draftSaveState.status === 'saving') {
+      return 'Saving draft...';
+    }
+    if (draftSaveState.hasPendingChanges) {
+      return 'Unsaved changes — autosaving shortly...';
+    }
+    if (draftSaveState.status === 'saved' && draftSaveState.lastSavedAt) {
+      return `All changes saved at ${formatDraftSavedTime(draftSaveState.lastSavedAt)}`;
+    }
+    return null;
+  }, [draftSaveState]);
+
+  const upsertAdminDraft = useCallback((draft: PostDraft) => {
+    setAdminDrafts((prev) => {
+      const next = [draft, ...prev.filter((d) => d.id !== draft.id)];
+      return next.sort((a, b) => (b.clientUpdatedAt || 0) - (a.clientUpdatedAt || 0));
+    });
   }, []);
 
-  // Debounced localStorage draft preservation (zero Firestore writes on keystrokes)
-  useEffect(() => {
-    if (!editingPost || !postDirty) return;
-    const key = getPostDraftKey(editingPost.id);
-    const timer = window.setTimeout(() => {
-      try {
-        const now = Date.now();
-        window.localStorage.setItem(
-          key,
-          JSON.stringify({
-            title: editingPost.title || '',
-            slug: editingPost.slug || '',
-            excerpt: editingPost.excerpt || '',
-            content: editingPost.content || '',
-            tagsInput: postTagsInput,
-            textAlignDesktop: editingPost.textAlignDesktop ?? null,
-            textAlignMobile: editingPost.textAlignMobile ?? null,
-            textAlignHeadings: editingPost.textAlignHeadings ?? true,
-            textAlignOverride: editingPost.textAlignOverride ?? false,
-            savedAt: now,
-          })
-        );
-        const timeStr = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        setLocalDraftNotice(`Draft backed up locally at ${timeStr}`);
-      } catch {
-        // Ignore storage errors (e.g., private mode quota)
-      }
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [editingPost, postDirty, postTagsInput]);
+  const buildBlankNewPost = useCallback(
+    (database: BlogDatabase, settings: SiteSettings): Partial<PostItem> => ({
+      title: '',
+      slug: '',
+      status: 'published',
+      category: database.categories[0]?.name || 'Home Decor',
+      categorySlug: database.categories[0]?.slug || 'home-decor',
+      tags: [],
+      excerpt: '',
+      content: '<h2>Introduction</h2><p>Start writing your article here...</p>',
+      imageUrl: '/images/bloom_home_category_1797197931695.jpg',
+      author: settings.authorName,
+      publishedAt: new Date().toISOString().slice(0, 10),
+      readTime: '5 min read',
+      featuredInSlider: false,
+      trending: true,
+      seoTitle: '',
+      seoDescription: '',
+      adsEnabled: true,
+    }),
+    []
+  );
 
-  // Warn before accidentally leaving or refreshing while post edits are unsaved
-  useEffect(() => {
-    if (!postDirty) return;
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [postDirty]);
+  const disposeDraftController = useCallback(() => {
+    if (draftControllerRef.current) {
+      draftControllerRef.current.dispose();
+      draftControllerRef.current = null;
+    }
+    setDraftSaveState(createInitialDraftSaveState());
+  }, []);
 
-  const openPostForEditing = (postDraft: Partial<PostItem>, tagsString: string) => {
-    const proceed = () => {
-      setEditingPost(postDraft);
-      setPostTagsInput(tagsString);
-      setNotifySubscribersOnPublish(!postDraft.id);
-      setPostDirty(false);
-      setShowMediaPickerForPost(false);
-      setLocalDraftNotice(null);
-
-      try {
-        const raw = window.localStorage.getItem(getPostDraftKey(postDraft.id));
-        if (raw) {
-          const parsed = JSON.parse(raw) as {
-            title?: string;
-            slug?: string;
-            excerpt?: string;
-            content?: string;
-            tagsInput?: string;
-            textAlignDesktop?: TextAlignment | null;
-            textAlignMobile?: TextAlignment | null;
-            textAlignHeadings?: boolean;
-            textAlignOverride?: boolean;
-            savedAt?: number;
-          };
-          const hasAlignmentFields =
-            'textAlignDesktop' in parsed ||
-            'textAlignMobile' in parsed ||
-            'textAlignHeadings' in parsed ||
-            'textAlignOverride' in parsed;
-          const draftAlignDesktop = parsed.textAlignDesktop || undefined;
-          const draftAlignMobile = parsed.textAlignMobile || undefined;
-          const draftAlignHeadings = parsed.textAlignHeadings === false ? false : undefined;
-          const draftAlignOverride = parsed.textAlignOverride === true ? true : undefined;
-          const differs =
-            (parsed.content || '') !== (postDraft.content || '') ||
-            (parsed.title || '') !== (postDraft.title || '') ||
-            (parsed.excerpt || '') !== (postDraft.excerpt || '') ||
-            (hasAlignmentFields &&
-              (draftAlignDesktop !== (postDraft.textAlignDesktop || undefined) ||
-                draftAlignMobile !== (postDraft.textAlignMobile || undefined) ||
-                draftAlignHeadings !== (postDraft.textAlignHeadings === false ? false : undefined) ||
-                draftAlignOverride !== (postDraft.textAlignOverride === true ? true : undefined)));
-          if (differs && typeof parsed.savedAt === 'number') {
-            setRecoverableDraft({
-              title: parsed.title,
-              slug: parsed.slug,
-              excerpt: parsed.excerpt,
-              content: parsed.content,
-              tagsInput: parsed.tagsInput,
-              textAlignDesktop: draftAlignDesktop,
-              textAlignMobile: draftAlignMobile,
-              textAlignHeadings: draftAlignHeadings,
-              textAlignOverride: draftAlignOverride,
-              hasAlignmentFields,
-              savedAt: parsed.savedAt,
-            });
-          } else {
-            window.localStorage.removeItem(getPostDraftKey(postDraft.id));
-            setRecoverableDraft(null);
-          }
+  const initDraftController = useCallback(
+    (params: {
+      draftId: string;
+      blogId: string | null;
+      displayedSnapshot: PostDraftSnapshot;
+      initialVersion?: number;
+      initialSyncedVersion?: number;
+      initialSyncedAt?: number | null;
+      initialSyncedFingerprint?: string | null;
+    }) => {
+      const prev = draftControllerRef.current;
+      if (prev) {
+        const pending = prev.getInFlightPromise();
+        if (pending) {
+          void pending.finally(() => prev.dispose());
         } else {
-          setRecoverableDraft(null);
+          prev.dispose();
         }
-      } catch {
-        setRecoverableDraft(null);
       }
-    };
-
-    if (editingPost && postDirty) {
-      setConfirmState({
-        title: 'Discard Unsaved Post Changes?',
-        description:
-          'You have unsaved edits in the current article. Opening another post will discard those unsaved changes.',
-        confirmLabel: 'Discard & Switch',
-        destructive: true,
-        action: () => {
-          clearLocalPostDraft(editingPost.id);
-          proceed();
+      const controller = new DraftAutosaveController({
+        draftId: params.draftId,
+        blogId: params.blogId,
+        baselineSnapshot: params.displayedSnapshot,
+        initialVersion: params.initialVersion,
+        initialSyncedVersion: params.initialSyncedVersion,
+        initialSyncedAt: params.initialSyncedAt,
+        initialSyncedFingerprint: params.initialSyncedFingerprint,
+        saveLocal: (record) => {
+          writeLocalDraft(record);
+          if (draftControllerRef.current === controller) {
+            writeActiveEditorSession({
+              draftId: record.draftId,
+              blogId: record.blogId,
+              updatedAt: record.clientUpdatedAt,
+            });
+          }
+          setLocalDraftsRevision((r) => r + 1);
+        },
+        saveRemote: async ({ draftId, blogId, version, clientUpdatedAt, snapshot }) => {
+          const res = await savePostDraftToFirestore({
+            draftId,
+            blogId,
+            version,
+            clientUpdatedAt,
+            snapshot,
+            draftStatus: 'editing',
+          });
+          if (res.status === 'saved') {
+            upsertAdminDraft(res.draft);
+            return {
+              status: 'saved',
+              version: res.draft.version,
+              savedAt: res.draft.clientUpdatedAt,
+            };
+          }
+          upsertAdminDraft(res.draft);
+          return {
+            status: 'stale',
+            remoteVersion: res.remoteVersion,
+          };
+        },
+        onStateChange: (nextState) => {
+          if (draftControllerRef.current === controller) {
+            setDraftSaveState(nextState);
+          }
+        },
+        onAuthExpired: (msg) => {
+          onSessionExpiredRef.current?.(msg);
         },
       });
+      if (sessionLockedRef.current) {
+        controller.pauseForAuth(
+          'Your administrator session expired. Please sign in again to sync your edits.'
+        );
+      }
+      draftControllerRef.current = controller;
+      setDraftSaveState(controller.getState());
+      return controller;
+    },
+    [upsertAdminDraft]
+  );
+
+  // Flush local backup on unmount
+  useEffect(() => {
+    return () => {
+      if (draftControllerRef.current) {
+        draftControllerRef.current.flushLocalNow();
+        draftControllerRef.current.dispose();
+        draftControllerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Pause autosave when session expires; immediately resume & sync after re-login
+  useEffect(() => {
+    const locked = Boolean(sessionLocked);
+    const wasLocked = prevSessionLockedRef.current;
+    prevSessionLockedRef.current = locked;
+    const ctrl = draftControllerRef.current;
+
+    if (locked && !wasLocked) {
+      ctrl?.pauseForAuth(
+        'Your administrator session has expired. Sign in again to continue editing.'
+      );
+      ctrl?.flushLocalNow();
+    } else if (!locked && wasLocked) {
+      if (ctrl) {
+        const hadPending = ctrl.hasPendingChanges();
+        void ctrl.resumeAfterAuth().then((synced) => {
+          if (synced && hadPending) {
+            showNotice('Session restored and your draft changes were saved.');
+          } else {
+            showNotice('Session restored. You can continue editing.');
+          }
+        });
+      }
+      if (dbRef.current) {
+        void loadAdminData({ silent: true });
+      }
+    }
+  }, [loadAdminData, sessionLocked, showNotice]);
+
+  // Notify autosave controller whenever any post field changes
+  useEffect(() => {
+    if (!editingPost || !postDirty || !draftControllerRef.current) return;
+    const snapshot = extractDraftSnapshot(editingPost, postTagsInput, editingPost.updatedAt);
+    const isExisting = Boolean(editingPost.id);
+    if (!hasMeaningfulDraftContent(snapshot, isExisting, baselineFingerprintRef.current)) return;
+    draftControllerRef.current.notifyChange(snapshot);
+  }, [editingPost, postDirty, postTagsInput]);
+
+  // Flush edits on tab hide, pagehide, beforeunload, and retry immediately when back online
+  useEffect(() => {
+    if (!editingPost) return;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void draftControllerRef.current?.flushNow('visibility');
+      }
+    };
+    const handlePageHide = () => {
+      draftControllerRef.current?.flushLocalNow();
+      void draftControllerRef.current?.flushNow('pagehide');
+    };
+    const handleOnline = () => {
+      const ctrl = draftControllerRef.current;
+      if (ctrl && (ctrl.getState().status === 'retrying' || ctrl.hasPendingChanges())) {
+        void ctrl.flushNow('online');
+      }
+    };
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      const ctrl = draftControllerRef.current;
+      if (!ctrl) return;
+      ctrl.flushLocalNow();
+      const st = ctrl.getState();
+      if (
+        st.hasPendingChanges ||
+        st.status === 'saving' ||
+        st.status === 'retrying' ||
+        st.status === 'session_expired'
+      ) {
+        e.preventDefault();
+        e.returnValue = '';
+        void ctrl.flushNow('unload');
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [editingPost]);
+
+  const openPostForEditing = useCallback(
+    (
+      postDraft: Partial<PostItem>,
+      tagsString: string,
+      options?: {
+        mode?: 'normal' | 'auto_restore' | 'resume_draft';
+        explicitDraftId?: string;
+        skipDirtyCheck?: boolean;
+        remoteDraftOverride?: PostDraft | null;
+        localDraftOverride?: LocalPostDraftRecord | null;
+      }
+    ) => {
+      const mode = options?.mode ?? 'normal';
+      const proceed = () => {
+        const draftId =
+          options?.explicitDraftId ||
+          (postDraft.id ? buildPostDraftId(postDraft.id) : createNewPostDraftId());
+        const blogId = postDraft.id || null;
+        const baselineSnapshot = extractDraftSnapshot(postDraft, tagsString, postDraft.updatedAt);
+        const baselineFp = computeDraftFingerprint(baselineSnapshot);
+        baselineFingerprintRef.current = baselineFp;
+
+        const remoteDraft =
+          options?.remoteDraftOverride !== undefined
+            ? options.remoteDraftOverride
+            : adminDraftsRef.current.find(
+                (d) => d.id === draftId || (blogId !== null && d.blogId === blogId)
+              ) || null;
+        const localDraft =
+          options?.localDraftOverride !== undefined
+            ? options.localDraftOverride
+            : readLocalDraft(draftId) ||
+              (postDraft.id || mode === 'normal'
+                ? readLegacyLocalDraft(postDraft.id, postDraft, draftId)
+                : null);
+
+        const resolution = reconcileDraftRecovery({
+          baseline: baselineSnapshot,
+          remoteDraft,
+          localDraft,
+        });
+
+        setEditingDraftId(draftId);
+        setNotifySubscribersOnPublish(!blogId);
+        setShowMediaPickerForPost(false);
+
+        if (resolution.kind === 'none') {
+          removeLegacyLocalDraft(postDraft.id);
+          removeLocalDraft(draftId);
+          setEditingPost(postDraft);
+          setPostTagsInput(tagsString);
+          setPostDirty(false);
+          setDraftRecoveryBanner(null);
+          initDraftController({
+            draftId,
+            blogId,
+            displayedSnapshot: baselineSnapshot,
+          });
+          setLocalDraftsRevision((r) => r + 1);
+          return;
+        }
+
+        if (resolution.kind === 'local_newer_conflict') {
+          const appliedRemote = applyDraftSnapshotToPost(resolution.remoteSnapshot, postDraft);
+          const remoteFp = computeDraftFingerprint(resolution.remoteSnapshot);
+          setEditingPost(appliedRemote.post);
+          setPostTagsInput(appliedRemote.tagsInput);
+          setPostDirty(false);
+          // Do not overwrite localStorage until the admin picks local vs database edits
+          initDraftController({
+            draftId,
+            blogId,
+            displayedSnapshot: resolution.remoteSnapshot,
+            initialVersion: Math.max(resolution.remoteVersion, resolution.localVersion),
+            initialSyncedVersion: resolution.remoteVersion,
+            initialSyncedAt: resolution.remoteSavedAt,
+            initialSyncedFingerprint: remoteFp,
+          });
+          writeActiveEditorSession({ draftId, blogId, updatedAt: Date.now() });
+          setDraftRecoveryBanner({
+            kind: 'local_unsynced',
+            source: 'local',
+            savedAt: resolution.localSavedAt,
+            version: resolution.localVersion,
+            snapshot: resolution.localSnapshot,
+            remoteFallback: {
+              snapshot: resolution.remoteSnapshot,
+              version: resolution.remoteVersion,
+              savedAt: resolution.remoteSavedAt,
+            },
+          });
+          return;
+        }
+
+        if (mode === 'auto_restore' || mode === 'resume_draft') {
+          const applied = applyDraftSnapshotToPost(resolution.snapshot, postDraft);
+          setEditingPost(applied.post);
+          setPostTagsInput(applied.tagsInput);
+          writeActiveEditorSession({ draftId, blogId, updatedAt: Date.now() });
+
+          if (resolution.kind === 'database') {
+            setPostDirty(false);
+            initDraftController({
+              draftId,
+              blogId,
+              displayedSnapshot: resolution.snapshot,
+              initialVersion: resolution.version,
+              initialSyncedVersion: resolution.version,
+              initialSyncedAt: resolution.savedAt,
+              initialSyncedFingerprint: resolution.fingerprint,
+            });
+            setDraftRecoveryBanner({
+              kind: 'auto_restored',
+              source: 'database',
+              savedAt: resolution.savedAt,
+              version: resolution.version,
+              snapshot: resolution.snapshot,
+            });
+          } else {
+            removeLegacyLocalDraft(postDraft.id);
+            setPostDirty(true);
+            const ctrl = initDraftController({
+              draftId,
+              blogId,
+              displayedSnapshot: baselineSnapshot,
+              initialVersion: resolution.version,
+            });
+            ctrl.notifyChange(resolution.snapshot);
+            setDraftRecoveryBanner({
+              kind: 'auto_restored',
+              source: 'local',
+              savedAt: resolution.savedAt,
+              version: resolution.version,
+              snapshot: resolution.snapshot,
+            });
+          }
+          return;
+        }
+
+        // Normal open of an article that already has an autosaved draft: let admin restore or discard
+        setEditingPost(postDraft);
+        setPostTagsInput(tagsString);
+        setPostDirty(false);
+        initDraftController({
+          draftId,
+          blogId,
+          displayedSnapshot: baselineSnapshot,
+          initialVersion: resolution.version,
+        });
+        setDraftRecoveryBanner({
+          kind: 'available',
+          source: resolution.kind === 'database' ? 'database' : 'local',
+          savedAt: resolution.savedAt,
+          version: resolution.version,
+          snapshot: resolution.snapshot,
+        });
+      };
+
+      const prevCtrl = draftControllerRef.current;
+      if (!options?.skipDirtyCheck && editingPostRef.current && prevCtrl) {
+        if (prevCtrl.hasPendingChanges()) {
+          if (sessionLockedRef.current) {
+            setConfirmState({
+              title: 'Switch Articles While Signed Out?',
+              description:
+                'Your current edits are backed up locally and will stay safe in this browser until you sign in again.',
+              confirmLabel: 'Keep Backup & Switch',
+              action: () => {
+                prevCtrl.flushLocalNow();
+                proceed();
+              },
+            });
+            return;
+          }
+          draftControllerRef.current = null;
+          prevCtrl.flushLocalNow();
+          void prevCtrl.flushNow('switch-post').finally(() => prevCtrl.dispose());
+          showNotice('Your previous draft was saved automatically.');
+        }
+      }
+      proceed();
+    },
+    [initDraftController, showNotice]
+  );
+
+  // Auto-restore the active editor session after a page reload or browser reopen
+  useEffect(() => {
+    if (!db || !settingsDraft || !adminDraftsLoaded || !authReady || !isAdminUser) return;
+    if (didCheckActiveSessionRef.current || editingPostRef.current) return;
+    didCheckActiveSessionRef.current = true;
+
+    const active = readActiveEditorSession();
+    if (!active) return;
+
+    const remote =
+      adminDrafts.find(
+        (d) => d.id === active.draftId || (active.blogId !== null && d.blogId === active.blogId)
+      ) || null;
+    const local = readLocalDraft(active.draftId);
+    if (!remote && !local) {
+      clearActiveEditorSession();
       return;
     }
-    proceed();
-  };
+
+    if (active.blogId) {
+      const targetPost = db.posts.find((p) => p.id === active.blogId);
+      if (!targetPost) {
+        clearActiveEditorSession();
+        removeLocalDraft(active.draftId);
+        return;
+      }
+      setTab('posts');
+      openPostForEditing(
+        { ...targetPost, status: targetPost.status || 'published' },
+        (targetPost.tags || []).join(', '),
+        {
+          mode: 'auto_restore',
+          explicitDraftId: active.draftId,
+          skipDirtyCheck: true,
+          remoteDraftOverride: remote,
+          localDraftOverride: local,
+        }
+      );
+      return;
+    }
+
+    setTab('posts');
+    openPostForEditing(buildBlankNewPost(db, settingsDraft), '', {
+      mode: 'auto_restore',
+      explicitDraftId: active.draftId,
+      skipDirtyCheck: true,
+      remoteDraftOverride: remote,
+      localDraftOverride: local,
+    });
+  }, [
+    adminDrafts,
+    adminDraftsLoaded,
+    authReady,
+    buildBlankNewPost,
+    db,
+    isAdminUser,
+    openPostForEditing,
+    settingsDraft,
+  ]);
+
+  const discardDraft = useCallback(
+    async (
+      draftId: string,
+      blogId: string | null,
+      options?: { closeEditor?: boolean; revertToLive?: boolean }
+    ) => {
+      const existsInRemote = adminDraftsRef.current.some((d) => d.id === draftId);
+      if (existsInRemote) {
+        try {
+          await deletePostDraftFromFirestore(draftId);
+        } catch (err) {
+          if (isAuthOrSessionError(err)) {
+            onSessionExpiredRef.current?.(
+              'Your administrator session expired. Sign in again to discard this draft.'
+            );
+            return;
+          }
+          showNotice(
+            getFriendlyFirestoreErrorMessage(err, 'Could not discard draft from Firestore.'),
+            'error'
+          );
+          return;
+        }
+      }
+
+      setAdminDrafts((prev) => prev.filter((d) => d.id !== draftId));
+      removeLocalDraft(draftId);
+      removeLegacyLocalDraft(blogId || undefined);
+      setLocalDraftsRevision((r) => r + 1);
+
+      if (editingDraftIdRef.current === draftId) {
+        clearActiveEditorSession();
+        setDraftRecoveryBanner(null);
+        if (options?.closeEditor) {
+          disposeDraftController();
+          setEditingPost(null);
+          setEditingDraftId(null);
+          setPostDirty(false);
+        } else if (options?.revertToLive && blogId && dbRef.current) {
+          const live = dbRef.current.posts.find((p) => p.id === blogId);
+          if (live) {
+            openPostForEditing(
+              { ...live, status: live.status || 'published' },
+              (live.tags || []).join(', '),
+              {
+                mode: 'normal',
+                explicitDraftId: draftId,
+                skipDirtyCheck: true,
+                remoteDraftOverride: null,
+                localDraftOverride: null,
+              }
+            );
+          }
+        } else if (editingPostRef.current && draftControllerRef.current) {
+          const currentSnap = extractDraftSnapshot(
+            editingPostRef.current,
+            postTagsInput,
+            editingPostRef.current.updatedAt
+          );
+          draftControllerRef.current.markBaseline(currentSnap, { version: 0, synced: false });
+          setPostDirty(false);
+        }
+      }
+
+      showNotice('Draft discarded.');
+    },
+    [disposeDraftController, openPostForEditing, postTagsInput, showNotice]
+  );
+
+  const handleClosePostEditor = useCallback(() => {
+    const ctrl = draftControllerRef.current;
+    const hasDraft = Boolean(
+      editingPostRef.current &&
+        (postDirty ||
+          ctrl?.hasPendingChanges() ||
+          draftSaveState.status === 'saved' ||
+          draftSaveState.status === 'saving' ||
+          draftSaveState.status === 'retrying' ||
+          draftSaveState.status === 'session_expired')
+    );
+
+    const closeAndKeep = () => {
+      if (ctrl) {
+        draftControllerRef.current = null;
+        ctrl.flushLocalNow();
+        void ctrl.flushNow('tab-switch').finally(() => ctrl.dispose());
+      }
+      clearActiveEditorSession();
+      setEditingPost(null);
+      setEditingDraftId(null);
+      setPostDirty(false);
+      setDraftRecoveryBanner(null);
+      setDraftSaveState(createInitialDraftSaveState());
+    };
+
+    if (!hasDraft) {
+      closeAndKeep();
+      return;
+    }
+
+    setConfirmState({
+      title: 'Close Editor?',
+      description:
+        'Your autosaved draft will stay safe under Unsaved Drafts so you can resume editing anytime.',
+      confirmLabel: 'Keep Draft & Close',
+      action: closeAndKeep,
+    });
+  }, [draftSaveState.status, postDirty]);
 
   const handleEditExistingPost = async (post: PostItem) => {
-    if (loadingEditPostId) return;
+    if (loadingEditPostId || editingPostRef.current?.id === post.id) return;
     const applyLoadedPost = (loaded: PostItem) => {
       openPostForEditing(
         {
@@ -692,17 +1245,43 @@ export default function AdminDashboardClient({
     if (savePostLockRef.current) return;
     savePostLockRef.current = true;
     const wasEdit = Boolean(editingPost.id);
+    const activeDraftId = editingDraftIdRef.current;
+    const ctrl = draftControllerRef.current;
+    ctrl?.pauseForPublish();
+    const inFlight = ctrl?.getInFlightPromise();
+    if (inFlight) {
+      await Promise.race([
+        inFlight.catch(() => false),
+        new Promise((resolve) => window.setTimeout(resolve, 2000)),
+      ]);
+    }
+
     setSavingPost(true);
     try {
-      const result = await savePostToFirestore(payload, db.posts, db.categories, settingsDraft);
-      clearLocalPostDraft(editingPost.id);
+      const result = await savePostToFirestore(payload, db.posts, db.categories, settingsDraft, {
+        draftId: activeDraftId,
+      });
+
+      const removedIds = new Set<string>(result.deletedDraftIds);
+      if (activeDraftId) removedIds.add(activeDraftId);
+      if (editingPost.id) removedIds.add(buildPostDraftId(editingPost.id));
+      removedIds.forEach((id) => removeLocalDraft(id));
+      removeLegacyLocalDraft(editingPost.id);
+      clearActiveEditorSession();
+      disposeDraftController();
+      setAdminDrafts((prev) =>
+        prev.filter((d) => !removedIds.has(d.id) && d.blogId !== result.post.id)
+      );
+      setLocalDraftsRevision((r) => r + 1);
       setDb({ ...db, posts: result.posts });
       setEditingPost(null);
+      setEditingDraftId(null);
       setPostDirty(false);
+      setDraftRecoveryBanner(null);
       void triggerSiteRevalidate();
 
       if (result.post.status === 'published' && notifySubscribersOnPublish) {
-        const freshToken = (await user?.getIdToken()) || authToken;
+        const freshToken = (await user?.getIdToken().catch(() => null)) || authToken;
         try {
           const notifyHeaders: HeadersInit = {
             'Content-Type': 'application/json',
@@ -743,7 +1322,20 @@ export default function AdminDashboardClient({
       }
     } catch (err) {
       console.error('[AdminDashboard] Save post error:', err);
-      showNotice(getFriendlyFirestoreErrorMessage(err, 'Could not save post.'), 'error');
+      if (isAuthOrSessionError(err)) {
+        ctrl?.pauseForAuth(
+          'Your administrator session expired while publishing. Sign in again — your draft is safely preserved.'
+        );
+        onSessionExpiredRef.current?.(
+          'Your administrator session expired while publishing. Sign in again — your draft is safely preserved.'
+        );
+      } else {
+        ctrl?.resumeAfterPublishFailure();
+      }
+      showNotice(
+        `${getFriendlyFirestoreErrorMessage(err, 'Could not save post.')} Your draft has been preserved.`,
+        'error'
+      );
     } finally {
       savePostLockRef.current = false;
       setSavingPost(false);
@@ -781,11 +1373,22 @@ export default function AdminDashboardClient({
       action: async () => {
         try {
           const nextPosts = await deletePostFromFirestore(post.id, db.posts);
+          const linkedDraftId = buildPostDraftId(post.id);
+          removeLocalDraft(linkedDraftId);
+          removeLegacyLocalDraft(post.id);
+          setAdminDrafts((prev) =>
+            prev.filter((d) => d.id !== linkedDraftId && d.blogId !== post.id)
+          );
+          setLocalDraftsRevision((r) => r + 1);
           setDb({ ...db, posts: nextPosts });
           void triggerSiteRevalidate();
           if (editingPost?.id === post.id) {
+            clearActiveEditorSession();
+            disposeDraftController();
             setEditingPost(null);
+            setEditingDraftId(null);
             setPostDirty(false);
+            setDraftRecoveryBanner(null);
           }
           showNotice('Article deleted from Firestore.');
         } catch (err) {
@@ -1295,6 +1898,113 @@ export default function AdminDashboardClient({
     return mediaFiles.filter((m) => m.toLowerCase().includes(q));
   }, [mediaFiles, mediaSearch]);
 
+  const handlePostContentChange = useCallback((html: string) => {
+    setPostDirty(true);
+    setEditingPost((prev) => (prev ? { ...prev, content: html } : prev));
+  }, []);
+
+  const handlePostAlignmentChange = useCallback((next: ResponsiveTextAlignment) => {
+    setPostDirty(true);
+    setEditingPost((prev) =>
+      prev
+        ? {
+            ...prev,
+            textAlignDesktop: next.desktop,
+            textAlignMobile: next.mobile,
+            textAlignHeadings: next.includeHeadings === false ? false : undefined,
+            textAlignOverride: next.overrideInline === true ? true : undefined,
+          }
+        : prev
+    );
+  }, []);
+
+  const postResponsiveAlignment = useMemo<ResponsiveTextAlignment>(
+    () => ({
+      desktop: editingPost?.textAlignDesktop,
+      mobile: editingPost?.textAlignMobile,
+      includeHeadings: editingPost?.textAlignHeadings,
+      overrideInline: editingPost?.textAlignOverride,
+    }),
+    [
+      editingPost?.textAlignDesktop,
+      editingPost?.textAlignMobile,
+      editingPost?.textAlignHeadings,
+      editingPost?.textAlignOverride,
+    ]
+  );
+
+  const handlePageContentChange = useCallback((html: string) => {
+    setEditingPage((prev) => (prev ? { ...prev, content: html } : prev));
+  }, []);
+
+  const handleRichEditorBlur = useCallback(() => {
+    void draftControllerRef.current?.flushNow('blur');
+  }, []);
+
+  const mergedDraftCards = useMemo(() => {
+    void localDraftsRevision;
+    const byId = new Map<
+      string,
+      {
+        draftId: string;
+        blogId: string | null;
+        title: string;
+        updatedAt: number;
+        syncedToDb: boolean;
+        hasUnsyncedLocal: boolean;
+        remoteDraft: PostDraft | null;
+        localDraft: LocalPostDraftRecord | null;
+      }
+    >();
+
+    for (const remote of adminDrafts) {
+      byId.set(remote.id, {
+        draftId: remote.id,
+        blogId: remote.blogId,
+        title: remote.title,
+        updatedAt: getPostDraftTimestampMs(remote),
+        syncedToDb: true,
+        hasUnsyncedLocal: false,
+        remoteDraft: remote,
+        localDraft: null,
+      });
+    }
+
+    for (const local of listLocalDrafts()) {
+      const existing = byId.get(local.draftId);
+      const localUnsynced = local.version > local.lastSyncedVersion;
+      if (existing) {
+        existing.localDraft = local;
+        if (localUnsynced) {
+          existing.hasUnsyncedLocal = true;
+          existing.title = local.snapshot.title || existing.title;
+          existing.updatedAt = Math.max(existing.updatedAt, local.clientUpdatedAt);
+        }
+      } else {
+        byId.set(local.draftId, {
+          draftId: local.draftId,
+          blogId: local.blogId,
+          title: local.snapshot.title,
+          updatedAt: local.clientUpdatedAt,
+          syncedToDb: false,
+          hasUnsyncedLocal: true,
+          remoteDraft: null,
+          localDraft: local,
+        });
+      }
+    }
+
+    return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [adminDrafts, localDraftsRevision]);
+
+  const draftBlogIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const card of mergedDraftCards) {
+      if (card.blogId) ids.add(card.blogId);
+    }
+    return ids;
+  }, [mergedDraftCards]);
+
 
 
   const navItems: {
@@ -1416,6 +2126,10 @@ export default function AdminDashboardClient({
                   key={item.id}
                   type="button"
                   onClick={() => {
+                    if (tab === 'posts' && item.id !== 'posts') {
+                      draftControllerRef.current?.flushLocalNow();
+                      void draftControllerRef.current?.flushNow('tab-switch');
+                    }
                     setTab(item.id);
                     setMobileNavOpen(false);
                   }}
@@ -1476,7 +2190,7 @@ export default function AdminDashboardClient({
             </div>
           </div>
 
-          {loadingDb || !db || !settingsDraft ? (
+          {(loadingDb && !db) || !db || !settingsDraft ? (
             <div className="bg-white rounded-xl p-10 border border-[#2B2B2B]/10 text-center text-sm text-[#6B6266]">
               Loading dashboard data...
             </div>
@@ -1597,28 +2311,7 @@ export default function AdminDashboardClient({
                         type="button"
                         onClick={() => {
                           setTab('posts');
-                          openPostForEditing(
-                            {
-                              title: '',
-                              slug: '',
-                              status: 'published',
-                              category: db.categories[0]?.name || 'Home Decor',
-                              categorySlug: db.categories[0]?.slug || 'home-decor',
-                              tags: [],
-                              excerpt: '',
-                              content:
-                                '<h2>Introduction</h2><p>Start writing your article here...</p>',
-                              imageUrl: '/images/bloom_home_category_1797197931695.jpg',
-                              author: settingsDraft.authorName,
-                              publishedAt: new Date().toISOString().slice(0, 10),
-                              readTime: '5 min read',
-                              featuredInSlider: false,
-                              trending: true,
-                              seoTitle: '',
-                              seoDescription: '',
-                            },
-                            ''
-                          );
+                          openPostForEditing(buildBlankNewPost(db, settingsDraft), '');
                         }}
                         className="px-4 py-2 rounded-xl bg-[#2B2B2B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#8A9A8B]"
                       >
@@ -1689,28 +2382,7 @@ export default function AdminDashboardClient({
                     <button
                       type="button"
                       onClick={() =>
-                        openPostForEditing(
-                          {
-                            title: '',
-                            slug: '',
-                            status: 'published',
-                            category: db.categories[0]?.name || 'Home Decor',
-                            categorySlug: db.categories[0]?.slug || 'home-decor',
-                            tags: [],
-                            excerpt: '',
-                            content:
-                              '<h2>Introduction</h2><p>Start writing your home decor or beauty guide here...</p>',
-                            imageUrl: '/images/bloom_home_category_1797197931695.jpg',
-                            author: settingsDraft.authorName,
-                            publishedAt: new Date().toISOString().slice(0, 10),
-                            readTime: '5 min read',
-                            featuredInSlider: false,
-                            trending: true,
-                            seoTitle: '',
-                            seoDescription: '',
-                          },
-                          ''
-                        )
+                        openPostForEditing(buildBlankNewPost(db, settingsDraft), '')
                       }
                       className="px-4 py-2 rounded-xl bg-[#8A9A8B] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
                     >
@@ -1719,22 +2391,150 @@ export default function AdminDashboardClient({
                     </button>
                   </div>
 
+                  {/* Autosaved / Unsaved Drafts Recovery Strip */}
+                  {!editingPost && mergedDraftCards.length > 0 && (
+                    <div
+                      data-testid="unsaved-drafts-strip"
+                      className="bg-white rounded-xl p-5 border border-[#2B2B2B]/10 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Clock className="w-4 h-4 text-[#5E6E5F]" />
+                          <h2 className="font-display text-base font-semibold">
+                            Unsaved Drafts ({mergedDraftCards.length})
+                          </h2>
+                        </div>
+                        <span className="text-[11px] text-[#6B6266]">
+                          Automatically saved privately — never published until you click Publish
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[#2B2B2B]/10 border-t border-[#2B2B2B]/10">
+                        {mergedDraftCards.map((card) => {
+                          const linkedPost = card.blogId
+                            ? db.posts.find((p) => p.id === card.blogId) || null
+                            : null;
+                          const displayTitle =
+                            (card.title || '').trim() ||
+                            linkedPost?.title ||
+                            'Untitled article';
+                          const savedLabel = card.updatedAt
+                            ? new Date(card.updatedAt).toLocaleString()
+                            : '';
+                          return (
+                            <div
+                              key={card.draftId}
+                              className="py-3 first:pt-3 last:pb-0 flex flex-wrap items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-semibold truncate">
+                                    {displayTitle}
+                                  </span>
+                                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFF0F5] text-[#2B2B2B]">
+                                    {linkedPost
+                                      ? linkedPost.status === 'draft'
+                                        ? 'Edits to draft'
+                                        : 'Edits to published post'
+                                      : 'New article draft'}
+                                  </span>
+                                  {card.hasUnsyncedLocal && (
+                                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50 text-amber-800">
+                                      Saved locally · pending sync
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-[#6B6266] mt-0.5">
+                                  {card.syncedToDb && !card.hasUnsyncedLocal
+                                    ? 'Synced to database'
+                                    : 'Local browser backup'}
+                                  {savedLabel ? ` · Last saved ${savedLabel}` : ''}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (linkedPost) {
+                                      openPostForEditing(
+                                        { ...linkedPost, status: linkedPost.status || 'published' },
+                                        (linkedPost.tags || []).join(', '),
+                                        {
+                                          mode: 'resume_draft',
+                                          explicitDraftId: card.draftId,
+                                          remoteDraftOverride: card.remoteDraft,
+                                          localDraftOverride: card.localDraft,
+                                        }
+                                      );
+                                    } else {
+                                      const base = buildBlankNewPost(db, settingsDraft);
+                                      openPostForEditing(base, '', {
+                                          mode: 'resume_draft',
+                                          explicitDraftId: card.draftId,
+                                          remoteDraftOverride: card.remoteDraft,
+                                          localDraftOverride: card.localDraft,
+                                        }
+                                      );
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-[#2B2B2B] text-white text-xs font-medium hover:bg-[#8A9A8B] transition-colors cursor-pointer"
+                                >
+                                  Resume Draft
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmState({
+                                      title: 'Discard Saved Draft?',
+                                      description: linkedPost
+                                        ? `Delete the autosaved changes for "${displayTitle}"? Your live published article will stay untouched.`
+                                        : `Permanently delete the unsaved draft "${displayTitle}"?`,
+                                      confirmLabel: 'Discard Draft',
+                                      destructive: true,
+                                      action: () => discardDraft(card.draftId, card.blogId),
+                                    });
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border border-[#2B2B2B]/15 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  Discard
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Create / Edit Post Form */}
                   {editingPost && (
                     <form
                       onSubmit={(e) => savePost(e)}
+                      onBlurCapture={(e) => {
+                        if (
+                          !(
+                            e.relatedTarget instanceof Node &&
+                            e.currentTarget.contains(e.relatedTarget)
+                          )
+                        ) {
+                          void draftControllerRef.current?.flushNow('blur');
+                        }
+                      }}
                       className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2B2B2B]/10">
-                        <div>
+                        <div className="space-y-0.5">
                           <h2 className="font-display text-lg font-semibold">
                             {editingPost.id ? 'Edit Article' : 'Create New Article'}
                           </h2>
-                          {postDirty && (
-                            <span className="text-[11px] text-amber-700 font-medium">
-                              Unsaved changes
-                            </span>
-                          )}
+                          <DraftStatusBadge
+                            state={draftSaveState}
+                            editingPublished={Boolean(
+                              editingPost.id && editingPost.status !== 'draft'
+                            )}
+                            onRetry={() => {
+                              void draftControllerRef.current?.flushNow('manual-retry');
+                            }}
+                          />
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -1756,53 +2556,140 @@ export default function AdminDashboardClient({
                         </div>
                       </div>
 
-                      {recoverableDraft && (
-                        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
-                          <span>
-                            An unsaved local draft from{' '}
-                            {new Date(recoverableDraft.savedAt).toLocaleString()} was found for this article.
+                      {draftRecoveryBanner && (
+                        <div
+                          data-testid="draft-recovery-banner"
+                          className={`px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            draftRecoveryBanner.kind === 'auto_restored'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {draftRecoveryBanner.kind === 'auto_restored'
+                                ? `Draft restored from ${
+                                    draftRecoveryBanner.source === 'database'
+                                      ? 'database'
+                                      : 'local backup'
+                                  } (${new Date(draftRecoveryBanner.savedAt).toLocaleString()}).`
+                                : draftRecoveryBanner.kind === 'local_unsynced'
+                                  ? `Newer unsynchronized local edits from ${new Date(
+                                      draftRecoveryBanner.savedAt
+                                    ).toLocaleString()} were found in this browser.`
+                                  : `An autosaved ${
+                                      draftRecoveryBanner.source === 'database'
+                                        ? 'database'
+                                        : 'local'
+                                    } draft from ${new Date(
+                                      draftRecoveryBanner.savedAt
+                                    ).toLocaleString()} was found for this article.`}
+                            </span>
                           </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPost((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        title: recoverableDraft.title ?? prev.title,
-                                        slug: recoverableDraft.slug ?? prev.slug,
-                                        excerpt: recoverableDraft.excerpt ?? prev.excerpt,
-                                        content: recoverableDraft.content ?? prev.content,
-                                        ...(recoverableDraft.hasAlignmentFields
-                                          ? {
-                                              textAlignDesktop: recoverableDraft.textAlignDesktop,
-                                              textAlignMobile: recoverableDraft.textAlignMobile,
-                                              textAlignHeadings: recoverableDraft.textAlignHeadings,
-                                              textAlignOverride: recoverableDraft.textAlignOverride,
-                                            }
-                                          : {}),
-                                      }
-                                    : prev
-                                );
-                                if (typeof recoverableDraft.tagsInput === 'string') {
-                                  setPostTagsInput(recoverableDraft.tagsInput);
-                                }
-                                setPostDirty(true);
-                                setRecoverableDraft(null);
-                                showNotice('Restored your unsaved local draft.');
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-[#2B2B2B] text-white text-[11px] font-medium cursor-pointer hover:bg-[#8A9A8B]"
-                            >
-                              Restore Draft
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => clearLocalPostDraft(editingPost.id)}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-medium cursor-pointer hover:bg-amber-100"
-                            >
-                              Dismiss
-                            </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {draftRecoveryBanner.kind === 'local_unsynced' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const applied = applyDraftSnapshotToPost(
+                                      draftRecoveryBanner.snapshot,
+                                      editingPost
+                                    );
+                                    setEditingPost(applied.post);
+                                    setPostTagsInput(applied.tagsInput);
+                                    setPostDirty(true);
+                                    setDraftRecoveryBanner(null);
+                                    removeLegacyLocalDraft(editingPost.id);
+                                    draftControllerRef.current?.notifyChange(
+                                      draftRecoveryBanner.snapshot
+                                    );
+                                    void draftControllerRef.current?.flushNow('manual-retry');
+                                    showNotice('Restored your newer local edits.');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#2B2B2B] text-white text-[11px] font-medium cursor-pointer hover:bg-[#8A9A8B]"
+                                >
+                                  Restore Local Edits
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (editingDraftId) removeLocalDraft(editingDraftId);
+                                    removeLegacyLocalDraft(editingPost.id);
+                                    setLocalDraftsRevision((r) => r + 1);
+                                    setDraftRecoveryBanner(null);
+                                    showNotice('Kept the database draft.');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-medium cursor-pointer hover:bg-amber-100"
+                                >
+                                  Keep Database Draft
+                                </button>
+                              </>
+                            )}
+                            {draftRecoveryBanner.kind === 'available' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const applied = applyDraftSnapshotToPost(
+                                      draftRecoveryBanner.snapshot,
+                                      editingPost
+                                    );
+                                    setEditingPost(applied.post);
+                                    setPostTagsInput(applied.tagsInput);
+                                    if (editingDraftId) {
+                                      writeActiveEditorSession({
+                                        draftId: editingDraftId,
+                                        blogId: editingPost.id || null,
+                                        updatedAt: Date.now(),
+                                      });
+                                    }
+                                    if (draftRecoveryBanner.source === 'database') {
+                                      setPostDirty(false);
+                                      draftControllerRef.current?.markBaseline(
+                                        draftRecoveryBanner.snapshot,
+                                        {
+                                          version: draftRecoveryBanner.version,
+                                          savedAt: draftRecoveryBanner.savedAt,
+                                          synced: true,
+                                        }
+                                      );
+                                    } else {
+                                      setPostDirty(true);
+                                      removeLegacyLocalDraft(editingPost.id);
+                                      draftControllerRef.current?.notifyChange(
+                                        draftRecoveryBanner.snapshot
+                                      );
+                                    }
+                                    setDraftRecoveryBanner(null);
+                                    showNotice('Restored your autosaved draft.');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#2B2B2B] text-white text-[11px] font-medium cursor-pointer hover:bg-[#8A9A8B]"
+                                >
+                                  Restore Draft
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!editingDraftId) return;
+                                    void discardDraft(editingDraftId, editingPost.id || null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-medium cursor-pointer hover:bg-amber-100"
+                                >
+                                  Discard Draft
+                                </button>
+                              </>
+                            )}
+                            {draftRecoveryBanner.kind === 'auto_restored' && (
+                              <button
+                                type="button"
+                                onClick={() => setDraftRecoveryBanner(null)}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-900 text-[11px] font-medium cursor-pointer hover:bg-emerald-100"
+                              >
+                                Dismiss
+                              </button>
+                            )}
                           </div>
                         </div>
                       )}
@@ -2030,35 +2917,14 @@ export default function AdminDashboardClient({
                           Article Body * (Use H2 for Auto Table of Contents)
                         </label>
                         <RichTextEditor
+                          key={editingPost.id || editingDraftId || 'new-post'}
                           value={editingPost.content || ''}
-                          onChange={(html) => {
-                            setPostDirty(true);
-                            setEditingPost((prev) => (prev ? { ...prev, content: html } : prev));
-                          }}
+                          onChange={handlePostContentChange}
                           onUploadImage={uploadFile}
                           draftNotice={localDraftNotice}
-                          responsiveAlignment={{
-                            desktop: editingPost.textAlignDesktop,
-                            mobile: editingPost.textAlignMobile,
-                            includeHeadings: editingPost.textAlignHeadings,
-                            overrideInline: editingPost.textAlignOverride,
-                          }}
-                          onChangeResponsiveAlignment={(next) => {
-                            setPostDirty(true);
-                            setEditingPost((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    textAlignDesktop: next.desktop,
-                                    textAlignMobile: next.mobile,
-                                    textAlignHeadings:
-                                      next.includeHeadings === false ? false : undefined,
-                                    textAlignOverride:
-                                      next.overrideInline === true ? true : undefined,
-                                  }
-                                : prev
-                            );
-                          }}
+                          responsiveAlignment={postResponsiveAlignment}
+                          onChangeResponsiveAlignment={handlePostAlignmentChange}
+                          onEditorBlur={handleRichEditorBlur}
                         />
                       </div>
 
@@ -2201,29 +3067,39 @@ export default function AdminDashboardClient({
                         <button
                           type="button"
                           disabled={savingPost}
-                          onClick={() => {
-                            if (postDirty) {
-                              setConfirmState({
-                                title: 'Discard Unsaved Changes?',
-                                description: 'Close the editor and discard your unsaved edits?',
-                                confirmLabel: 'Discard',
-                                destructive: true,
-                                action: () => {
-                                  clearLocalPostDraft(editingPost.id);
-                                  setEditingPost(null);
-                                  setPostDirty(false);
-                                },
-                              });
-                            } else {
-                              setEditingPost(null);
-                              setRecoverableDraft(null);
-                              setLocalDraftNotice(null);
-                            }
-                          }}
-                          className="px-4 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs font-medium cursor-pointer"
+                          onClick={handleClosePostEditor}
+                          className="px-4 py-2 rounded-xl border border-[#2B2B2B]/15 text-xs font-medium cursor-pointer hover:bg-[#FFF0F5]"
                         >
                           Cancel
                         </button>
+                        {editingDraftId &&
+                          (postDirty ||
+                            draftSaveState.status === 'saved' ||
+                            draftSaveState.status === 'retrying' ||
+                            draftSaveState.status === 'session_expired' ||
+                            draftSaveState.hasPendingChanges) && (
+                            <button
+                              type="button"
+                              disabled={savingPost}
+                              onClick={() => {
+                                const targetId = editingDraftId;
+                                const targetBlogId = editingPost.id || null;
+                                setConfirmState({
+                                  title: 'Discard Draft?',
+                                  description: targetBlogId
+                                    ? 'Permanently delete your autosaved changes and close the editor? Your published article will remain unchanged.'
+                                    : 'Permanently delete this unsaved draft and close the editor?',
+                                  confirmLabel: 'Discard Draft',
+                                  destructive: true,
+                                  action: () =>
+                                    discardDraft(targetId, targetBlogId, { closeEditor: true }),
+                                });
+                              }}
+                              className="px-4 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-medium cursor-pointer hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              Discard Draft
+                            </button>
+                          )}
                       </div>
                     </form>
                   )}
@@ -2263,6 +3139,11 @@ export default function AdminDashboardClient({
                                     >
                                       {isDraft ? 'Draft' : 'Published'}
                                     </span>
+                                    {draftBlogIdSet.has(post.id) && (
+                                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFF0F5] text-[#5E6E5F]">
+                                        Autosaved edits
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-xs text-[#6B6266]">
                                     {post.category} · {post.publishedAt}
@@ -2793,10 +3674,9 @@ export default function AdminDashboardClient({
                       <div className="w-full min-w-0">
                         <label className="block text-xs font-medium mb-1">Page Content</label>
                         <RichTextEditor
+                          key={editingPage.id || 'new-page'}
                           value={editingPage.content || ''}
-                          onChange={(html) =>
-                            setEditingPage((prev) => (prev ? { ...prev, content: html } : prev))
-                          }
+                          onChange={handlePageContentChange}
                           onUploadImage={uploadFile}
                         />
                       </div>

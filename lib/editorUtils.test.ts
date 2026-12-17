@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  areEditorFormatsEqual,
   buildFigureStyle,
   buildResponsiveImageStyle,
   clampFontSizePx,
@@ -13,6 +14,8 @@ import {
   isValidHexColor,
   normalizeHexColor,
   normalizeTextAlignment,
+  reconcileEditorHtmlSync,
+  shouldIgnoreBlurSelection,
 } from './editorUtils';
 
 test('normalizeHexColor and isValidHexColor handle short, full, and invalid values', () => {
@@ -169,4 +172,105 @@ test('countInlineTextAlignments counts block elements with inline text-align sty
     ),
     3
   );
+});
+
+test('reconcileEditorHtmlSync prevents stale intermediate emits from clobbering editor DOM', () => {
+  // Latest emitted value matches prop
+  assert.deepEqual(
+    reconcileEditorHtmlSync({
+      value: '<p>B</p>',
+      lastEmitted: '<p>B</p>',
+      pendingEmits: ['<p>A</p>', '<p>B</p>'],
+      domHtml: '<p>B</p>',
+      exitedSourceMode: false,
+    }),
+    { shouldWriteDom: false, nextPendingEmits: [] }
+  );
+
+  // Rapid edits B -> C where parent renders stale intermediate B first
+  assert.deepEqual(
+    reconcileEditorHtmlSync({
+      value: '<p>B</p>',
+      lastEmitted: '<p>C</p>',
+      pendingEmits: ['<p>B</p>', '<p>C</p>'],
+      domHtml: '<p>C</p>',
+      exitedSourceMode: false,
+    }),
+    { shouldWriteDom: false, nextPendingEmits: ['<p>C</p>'] }
+  );
+
+  // Genuine external change (e.g., draft restore or switching posts) writes DOM
+  assert.deepEqual(
+    reconcileEditorHtmlSync({
+      value: '<p>External</p>',
+      lastEmitted: '<p>C</p>',
+      pendingEmits: ['<p>C</p>'],
+      domHtml: '<p>C</p>',
+      exitedSourceMode: false,
+    }),
+    { shouldWriteDom: true, nextPendingEmits: [] }
+  );
+
+  // Exiting HTML source mode always restores DOM
+  assert.deepEqual(
+    reconcileEditorHtmlSync({
+      value: '<p>Same</p>',
+      lastEmitted: '<p>Same</p>',
+      pendingEmits: [],
+      domHtml: '<p>Same</p>',
+      exitedSourceMode: true,
+    }),
+    { shouldWriteDom: true, nextPendingEmits: [] }
+  );
+});
+
+test('shouldIgnoreBlurSelection guards against blur collapsing or resetting selection to top', () => {
+  assert.equal(
+    shouldIgnoreBlurSelection({
+      prevValid: false,
+      prevCollapsed: false,
+      prevAtRootStart: false,
+      nextCollapsed: true,
+      nextAtRootStart: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldIgnoreBlurSelection({
+      prevValid: true,
+      prevCollapsed: false,
+      prevAtRootStart: false,
+      nextCollapsed: true,
+      nextAtRootStart: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldIgnoreBlurSelection({
+      prevValid: true,
+      prevCollapsed: true,
+      prevAtRootStart: false,
+      nextCollapsed: true,
+      nextAtRootStart: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldIgnoreBlurSelection({
+      prevValid: true,
+      prevCollapsed: false,
+      prevAtRootStart: false,
+      nextCollapsed: false,
+      nextAtRootStart: false,
+    }),
+    false
+  );
+});
+
+test('areEditorFormatsEqual performs shallow comparison without false positives', () => {
+  const base = { block: 'p', bold: true, italic: false };
+  assert.equal(areEditorFormatsEqual(base, base), true);
+  assert.equal(areEditorFormatsEqual(base, { block: 'p', bold: true, italic: false }), true);
+  assert.equal(areEditorFormatsEqual(base, { block: 'h2', bold: true, italic: false }), false);
+  assert.equal(areEditorFormatsEqual(base, { block: 'p', bold: false, italic: false }), false);
 });

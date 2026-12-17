@@ -50,6 +50,10 @@
   text-wrap: wrap;
 }
 
+.bb-editor-scroll {
+  overflow-anchor: none;
+}
+
 .bb-editor-content {
   width: 100%;
   min-width: 0;

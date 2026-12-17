@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlignCenter,
   AlignJustify,
@@ -33,6 +40,7 @@ import {
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import {
   AlignmentPreviewMode,
+  areEditorFormatsEqual,
   BlockStyleTag,
   clampFontSizePx,
   countInlineTextAlignments,
@@ -45,7 +53,9 @@ import {
   ImageAlignment,
   MAX_FONT_SIZE_PX,
   MIN_FONT_SIZE_PX,
+  reconcileEditorHtmlSync,
   ResponsiveTextAlignment,
+  shouldIgnoreBlurSelection,
   TEXT_COLOR_PRESETS,
 } from '@/lib/editorUtils';
 import { isExternalHref, isSafeUrl } from '@/lib/sanitize';
@@ -74,6 +84,7 @@ interface RichTextEditorProps {
   draftNotice?: string | null;
   responsiveAlignment?: ResponsiveTextAlignment;
   onChangeResponsiveAlignment?: (next: ResponsiveTextAlignment) => void;
+  onEditorBlur?: () => void;
 }
 
 type OpenPopover = 'textColor' | 'highlightColor' | 'table' | 'specialChars' | null;
@@ -99,6 +110,29 @@ const DEFAULT_FORMATS: ActiveFormats = {
 };
 
 const STYLE_MARKER = '__glow_rte_style_marker__';
+const MAX_PENDING_EMITS = 24;
+
+interface ScrollTargetSnapshot {
+  el: HTMLElement;
+  top: number;
+  left: number;
+}
+
+interface ScrollSnapshot {
+  targets: ScrollTargetSnapshot[];
+  windowX: number;
+  windowY: number;
+}
+
+function setElementScrollInstant(el: HTMLElement, top: number, left: number) {
+  if (Math.abs(el.scrollTop - top) < 1 && Math.abs(el.scrollLeft - left) < 1) return;
+  try {
+    el.scrollTo({ top, left, behavior: 'instant' as ScrollBehavior });
+  } catch {
+    el.scrollTop = top;
+    el.scrollLeft = left;
+  }
+}
 
 function cleanSerializedHtml(raw: string): string {
   return (raw || '').replace(/\s(?:data-editor-selected|contenteditable)="[^"]*"/gi, '');
@@ -111,15 +145,27 @@ export default function RichTextEditor({
   draftNotice,
   responsiveAlignment,
   onChangeResponsiveAlignment,
+  onEditorBlur,
 }: RichTextEditorProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const activeAnchorRef = useRef<HTMLAnchorElement | null>(null);
   const lastEmittedRef = useRef<string>('');
+  const pendingEmitsRef = useRef<string[]>([]);
   const prevSourceModeRef = useRef<boolean>(false);
+  const isHydratedRef = useRef<boolean>(false);
+  const isRestoringSelectionRef = useRef<boolean>(false);
+  const pendingScrollRef = useRef<ScrollSnapshot | null>(null);
+  const preserveScrollDepthRef = useRef<number>(0);
+  const scrollRafRef = useRef<number | null>(null);
+  const scrollRafFollowupRef = useRef<number | null>(null);
+  const sourceToggleScrollRef = useRef<{ top: number; left: number } | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const [sourceMode, setSourceMode] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -163,9 +209,23 @@ export default function RichTextEditor({
     [onChangeResponsiveAlignment, value]
   );
 
+  const alignDesktop = responsiveAlignment?.desktop;
+  const alignMobile = responsiveAlignment?.mobile;
+  const alignHeadings = responsiveAlignment?.includeHeadings;
+  const alignOverride = responsiveAlignment?.overrideInline;
+
   const alignmentAttrs = useMemo(
-    () => getResponsiveAlignmentAttrs(responsiveAlignment, alignmentPreview),
-    [responsiveAlignment, alignmentPreview]
+    () =>
+      getResponsiveAlignmentAttrs(
+        {
+          desktop: alignDesktop,
+          mobile: alignMobile,
+          includeHeadings: alignHeadings,
+          overrideInline: alignOverride,
+        },
+        alignmentPreview
+      ),
+    [alignDesktop, alignMobile, alignHeadings, alignOverride, alignmentPreview]
   );
 
   const tocCount = useMemo(() => {
@@ -173,14 +233,204 @@ export default function RichTextEditor({
     return matches ? matches.length : 0;
   }, [value]);
 
-  const emitChange = useCallback(
-    (html: string) => {
-      const cleaned = cleanSerializedHtml(html);
-      lastEmittedRef.current = cleaned;
-      onChange(cleaned);
+  const cancelPendingScrollRestore = useCallback(() => {
+    if (scrollRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+    if (scrollRafFollowupRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(scrollRafFollowupRef.current);
+      scrollRafFollowupRef.current = null;
+    }
+    pendingScrollRef.current = null;
+  }, []);
+
+  const captureScrollSnapshot = useCallback((): ScrollSnapshot => {
+    const targets: ScrollTargetSnapshot[] = [];
+    if (typeof window === 'undefined') {
+      return { targets, windowX: 0, windowY: 0 };
+    }
+    const seen = new Set<HTMLElement>();
+    const addTarget = (el: HTMLElement | null) => {
+      if (!el || seen.has(el) || el === document.documentElement || el === document.body) return;
+      seen.add(el);
+      targets.push({ el, top: el.scrollTop, left: el.scrollLeft });
+    };
+    addTarget(scrollContainerRef.current);
+
+    let ancestor: HTMLElement | null = wrapperRef.current?.parentElement || null;
+    while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+      const style = window.getComputedStyle(ancestor);
+      const canScrollY =
+        /(auto|scroll|overlay)/.test(style.overflowY) &&
+        ancestor.scrollHeight > ancestor.clientHeight + 1;
+      const canScrollX =
+        /(auto|scroll|overlay)/.test(style.overflowX) &&
+        ancestor.scrollWidth > ancestor.clientWidth + 1;
+      if (canScrollY || canScrollX) {
+        addTarget(ancestor);
+      }
+      ancestor = ancestor.parentElement;
+    }
+
+    return {
+      targets,
+      windowX: window.scrollX,
+      windowY: window.scrollY,
+    };
+  }, []);
+
+  const applyScrollSnapshot = useCallback((snapshot: ScrollSnapshot) => {
+    if (typeof window === 'undefined') return;
+    for (const target of snapshot.targets) {
+      if (target.el.isConnected) {
+        setElementScrollInstant(target.el, target.top, target.left);
+      }
+    }
+    if (
+      Math.abs(window.scrollY - snapshot.windowY) >= 1 ||
+      Math.abs(window.scrollX - snapshot.windowX) >= 1
+    ) {
+      try {
+        window.scrollTo({
+          left: snapshot.windowX,
+          top: snapshot.windowY,
+          behavior: 'instant' as ScrollBehavior,
+        });
+      } catch {
+        window.scrollTo(snapshot.windowX, snapshot.windowY);
+      }
+    }
+  }, []);
+
+  const scheduleScrollRestore = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (scrollRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
+    if (scrollRafFollowupRef.current !== null) {
+      window.cancelAnimationFrame(scrollRafFollowupRef.current);
+      scrollRafFollowupRef.current = null;
+    }
+    // Two animation frames catch both immediate and post-layout deferred selection reveal
+    // without using setTimeout; any user scroll gesture cancels immediately.
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const latest = pendingScrollRef.current;
+      if (!latest) return;
+      applyScrollSnapshot(latest);
+      scrollRafFollowupRef.current = window.requestAnimationFrame(() => {
+        scrollRafFollowupRef.current = null;
+        const finalSnap = pendingScrollRef.current;
+        pendingScrollRef.current = null;
+        if (finalSnap) {
+          applyScrollSnapshot(finalSnap);
+        }
+      });
+    });
+  }, [applyScrollSnapshot]);
+
+  const preserveScrollPosition = useCallback(
+    <T,>(fn: () => T): T => {
+      if (typeof window === 'undefined') return fn();
+      const isOuter = preserveScrollDepthRef.current === 0;
+      const snapshot =
+        isOuter || !pendingScrollRef.current ? captureScrollSnapshot() : pendingScrollRef.current;
+      pendingScrollRef.current = snapshot;
+      preserveScrollDepthRef.current += 1;
+      try {
+        return fn();
+      } finally {
+        preserveScrollDepthRef.current = Math.max(0, preserveScrollDepthRef.current - 1);
+        if (isOuter && pendingScrollRef.current === snapshot) {
+          applyScrollSnapshot(snapshot);
+          scheduleScrollRestore();
+        }
+      }
     },
-    [onChange]
+    [applyScrollSnapshot, captureScrollSnapshot, scheduleScrollRestore]
   );
+
+  const focusEditorWithoutScroll = useCallback((): boolean => {
+    const el = editorRef.current;
+    if (!el || typeof document === 'undefined') return false;
+    if (document.activeElement === el) return true;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+    return false;
+  }, []);
+
+  // Re-apply captured scroll synchronously before browser paint when a formatting action triggers re-render
+  useLayoutEffect(() => {
+    if (pendingScrollRef.current) {
+      applyScrollSnapshot(pendingScrollRef.current);
+    }
+  });
+
+  // Never fight user-initiated scrolling on the editor scroll box or window
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const container = scrollContainerRef.current;
+    const cancel = () => {
+      if (pendingScrollRef.current) {
+        cancelPendingScrollRestore();
+      }
+    };
+    const handleWindowPointerDown = (e: PointerEvent) => {
+      if (!pendingScrollRef.current) return;
+      if (!(e.target instanceof Node) || !wrapperRef.current?.contains(e.target)) {
+        cancelPendingScrollRestore();
+      }
+    };
+    const handleContainerKeyDown = (e: KeyboardEvent) => {
+      if (!pendingScrollRef.current) return;
+      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Meta' || e.key === 'Alt') return;
+      if ((e.ctrlKey || e.metaKey) && /^(b|i|u|z|y|k)$/i.test(e.key)) return;
+      cancelPendingScrollRestore();
+    };
+    const handleContainerScroll = () => {
+      if (pendingScrollRef.current && preserveScrollDepthRef.current === 0) {
+        applyScrollSnapshot(pendingScrollRef.current);
+      }
+    };
+    if (container) {
+      container.addEventListener('wheel', cancel, { passive: true });
+      container.addEventListener('touchstart', cancel, { passive: true });
+      container.addEventListener('pointerdown', cancel, { passive: true });
+      container.addEventListener('keydown', handleContainerKeyDown);
+      container.addEventListener('scroll', handleContainerScroll, { passive: true });
+    }
+    window.addEventListener('wheel', cancel, { passive: true });
+    window.addEventListener('touchstart', cancel, { passive: true });
+    window.addEventListener('pointerdown', handleWindowPointerDown, { passive: true });
+    return () => {
+      if (container) {
+        container.removeEventListener('wheel', cancel);
+        container.removeEventListener('touchstart', cancel);
+        container.removeEventListener('pointerdown', cancel);
+        container.removeEventListener('keydown', handleContainerKeyDown);
+        container.removeEventListener('scroll', handleContainerScroll);
+      }
+      window.removeEventListener('wheel', cancel);
+      window.removeEventListener('touchstart', cancel);
+      window.removeEventListener('pointerdown', handleWindowPointerDown);
+      cancelPendingScrollRestore();
+    };
+  }, [sourceMode, applyScrollSnapshot, cancelPendingScrollRestore]);
+
+  const emitChange = useCallback((html: string) => {
+    const cleaned = cleanSerializedHtml(html);
+    lastEmittedRef.current = cleaned;
+    pendingEmitsRef.current.push(cleaned);
+    if (pendingEmitsRef.current.length > MAX_PENDING_EMITS) {
+      pendingEmitsRef.current.splice(0, pendingEmitsRef.current.length - MAX_PENDING_EMITS);
+    }
+    onChangeRef.current(cleaned);
+  }, []);
 
   // Sync external prop changes or returning from HTML source mode without clobbering active typing cursor
   useEffect(() => {
@@ -189,17 +439,39 @@ export default function RichTextEditor({
 
     if (!sourceMode && editorRef.current) {
       const normalized = value || '';
-      if (
-        exitedSourceMode ||
-        (normalized !== lastEmittedRef.current && editorRef.current.innerHTML !== normalized)
-      ) {
-        editorRef.current.innerHTML = normalized;
+      const { shouldWriteDom, nextPendingEmits } = reconcileEditorHtmlSync({
+        value: normalized,
+        lastEmitted: lastEmittedRef.current,
+        pendingEmits: pendingEmitsRef.current,
+        domHtml: editorRef.current.innerHTML,
+        exitedSourceMode,
+      });
+      pendingEmitsRef.current = nextPendingEmits;
+
+      if (shouldWriteDom) {
+        if (isHydratedRef.current && !exitedSourceMode) {
+          preserveScrollPosition(() => {
+            if (editorRef.current) {
+              editorRef.current.innerHTML = normalized;
+            }
+          });
+        } else {
+          editorRef.current.innerHTML = normalized;
+          if (exitedSourceMode && sourceToggleScrollRef.current && scrollContainerRef.current) {
+            const savedScroll = sourceToggleScrollRef.current;
+            sourceToggleScrollRef.current = null;
+            setElementScrollInstant(scrollContainerRef.current, savedScroll.top, savedScroll.left);
+          }
+        }
         lastEmittedRef.current = normalized;
+        isHydratedRef.current = true;
         setSelectedImg(null);
         setSelectedImgMeta(null);
+      } else if (!isHydratedRef.current) {
+        isHydratedRef.current = true;
       }
     }
-  }, [value, sourceMode]);
+  }, [value, sourceMode, preserveScrollPosition]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -275,7 +547,7 @@ export default function RichTextEditor({
       // Ignore queryCommandState errors in detached selections
     }
 
-    setActiveFormats({
+    const nextFormats: ActiveFormats = {
       block: blockTag,
       bold,
       italic,
@@ -283,31 +555,93 @@ export default function RichTextEditor({
       strikeThrough,
       inLink: Boolean(linkEl),
       inTable: Boolean(tableCell),
-    });
+    };
+    setActiveFormats((prev) => (areEditorFormatsEqual(prev, nextFormats) ? prev : nextFormats));
   }, [findAncestor, sourceMode]);
 
-  const saveSelection = useCallback(() => {
-    if (typeof window === 'undefined' || !editorRef.current) return;
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    const range = sel.getRangeAt(0);
-    if (editorRef.current.contains(range.commonAncestorContainer)) {
+  const saveSelection = useCallback(
+    (fromBlur = false) => {
+      if (typeof window === 'undefined' || !editorRef.current || isRestoringSelectionRef.current) {
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (!editorRef.current.contains(range.commonAncestorContainer)) return;
+
+      if (fromBlur) {
+        const prev = savedRangeRef.current;
+        const prevValid = Boolean(prev && editorRef.current.contains(prev.commonAncestorContainer));
+        const prevCollapsed = prev ? prev.collapsed : true;
+        const prevAtRootStart = Boolean(
+          prev && prev.startContainer === editorRef.current && prev.startOffset === 0
+        );
+        const nextAtRootStart = range.startContainer === editorRef.current && range.startOffset === 0;
+        if (
+          shouldIgnoreBlurSelection({
+            prevValid,
+            prevCollapsed,
+            prevAtRootStart,
+            nextCollapsed: range.collapsed,
+            nextAtRootStart,
+          })
+        ) {
+          return;
+        }
+      }
+
       savedRangeRef.current = range.cloneRange();
       refreshActiveFormats();
-    }
-  }, [refreshActiveFormats]);
+    },
+    [refreshActiveFormats]
+  );
 
-  const restoreSelection = useCallback((): Range | null => {
+  // Track selection changes while the editor is focused (covers drag-outside-edge and keyboard selections)
+  useEffect(() => {
+    if (typeof document === 'undefined' || sourceMode) return;
+    const handleSelectionChange = () => {
+      if (isRestoringSelectionRef.current) return;
+      if (editorRef.current && document.activeElement === editorRef.current) {
+        saveSelection(false);
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, [sourceMode, saveSelection]);
+
+  const restoreSelection = useCallback((preferLive = false): Range | null => {
     if (typeof window === 'undefined' || !editorRef.current) return null;
     const sel = window.getSelection();
+    if (!sel) return null;
+    if (
+      preferLive &&
+      sel.rangeCount > 0 &&
+      editorRef.current.contains(sel.getRangeAt(0).commonAncestorContainer)
+    ) {
+      return sel.getRangeAt(0);
+    }
     const saved = savedRangeRef.current;
     if (saved && editorRef.current.contains(saved.commonAncestorContainer)) {
-      sel?.removeAllRanges();
-      sel?.addRange(saved);
-      return saved;
+      const clone = saved.cloneRange();
+      sel.removeAllRanges();
+      sel.addRange(clone);
+      return sel.rangeCount > 0 ? sel.getRangeAt(0) : clone;
+    }
+    if (sel.rangeCount > 0 && editorRef.current.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      return sel.getRangeAt(0);
     }
     return null;
   }, []);
+
+  const focusAndRestoreSelection = useCallback((): Range | null => {
+    isRestoringSelectionRef.current = true;
+    try {
+      const wasFocused = focusEditorWithoutScroll();
+      return restoreSelection(wasFocused);
+    } finally {
+      isRestoringSelectionRef.current = false;
+    }
+  }, [focusEditorWithoutScroll, restoreSelection]);
 
   const clearImageSelection = useCallback(() => {
     setSelectedImg(null);
@@ -326,17 +660,19 @@ export default function RichTextEditor({
   const exec = useCallback(
     (cmd: string, arg?: string) => {
       if (sourceMode || !editorRef.current) return;
-      editorRef.current.focus();
-      restoreSelection();
-      try {
-        document.execCommand(cmd, false, arg);
-      } catch {
-        // Ignore unsupported execCommand calls
-      }
-      saveSelection();
-      emitChange(editorRef.current.innerHTML);
+      preserveScrollPosition(() => {
+        if (!editorRef.current) return;
+        focusAndRestoreSelection();
+        try {
+          document.execCommand(cmd, false, arg);
+        } catch {
+          // Ignore unsupported execCommand calls
+        }
+        saveSelection(false);
+        emitChange(editorRef.current.innerHTML);
+      });
     },
-    [emitChange, restoreSelection, saveSelection, sourceMode]
+    [emitChange, focusAndRestoreSelection, preserveScrollPosition, saveSelection, sourceMode]
   );
 
   /**
@@ -346,47 +682,58 @@ export default function RichTextEditor({
   const applyInlineStyleToSelection = useCallback(
     (cssProp: 'fontFamily' | 'fontSize' | 'color' | 'backgroundColor', cssValue: string | null) => {
       if (sourceMode || !editorRef.current) return;
-      editorRef.current.focus();
-      const restored = restoreSelection();
-      const sel = window.getSelection();
-      if (!sel || sel.rangeCount === 0) return;
-      const range = restored || sel.getRangeAt(0);
-      if (!editorRef.current.contains(range.commonAncestorContainer)) return;
+      preserveScrollPosition(() => {
+        if (!editorRef.current) return;
+        const restored = focusAndRestoreSelection();
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        const range = restored || sel.getRangeAt(0);
+        if (!editorRef.current.contains(range.commonAncestorContainer)) return;
 
-      const clearNestedProp = (root: HTMLElement) => {
-        const descendants = root.querySelectorAll<HTMLElement>('span, font');
-        descendants.forEach((el) => {
-          el.style[cssProp] = '';
-          if (cssProp === 'fontFamily' && el.hasAttribute('face')) el.removeAttribute('face');
-          if (cssProp === 'fontSize' && el.hasAttribute('size')) el.removeAttribute('size');
-          if (cssProp === 'color' && el.hasAttribute('color')) el.removeAttribute('color');
-          if (el.getAttribute('style') === '') el.removeAttribute('style');
-        });
-      };
+        const clearNestedProp = (root: HTMLElement) => {
+          const descendants = root.querySelectorAll<HTMLElement>('span, font');
+          descendants.forEach((el) => {
+            el.style[cssProp] = '';
+            if (cssProp === 'fontFamily' && el.hasAttribute('face')) el.removeAttribute('face');
+            if (cssProp === 'fontSize' && el.hasAttribute('size')) el.removeAttribute('size');
+            if (cssProp === 'color' && el.hasAttribute('color')) el.removeAttribute('color');
+            if (el.getAttribute('style') === '') el.removeAttribute('style');
+          });
+        };
 
-      if (range.collapsed) {
-        const hostSpan = findAncestor<HTMLSpanElement>(range.startContainer, (el) => el.tagName === 'SPAN');
-        if (hostSpan) {
-          hostSpan.style[cssProp] = cssValue || '';
-          if (!hostSpan.getAttribute('style')) hostSpan.removeAttribute('style');
-          emitChange(editorRef.current.innerHTML);
+        if (range.collapsed) {
+          const hostSpan = findAncestor<HTMLSpanElement>(
+            range.startContainer,
+            (el) => el.tagName === 'SPAN'
+          );
+          if (hostSpan) {
+            hostSpan.style[cssProp] = cssValue || '';
+            if (!hostSpan.getAttribute('style')) hostSpan.removeAttribute('style');
+            savedRangeRef.current = range.cloneRange();
+            emitChange(editorRef.current.innerHTML);
+            refreshActiveFormats();
+          }
+          return;
         }
-        return;
-      }
 
-      // Reuse enclosing <span> directly if selection covers its entire text content (keeps HTML clean)
-      const enclosingSpan = findAncestor<HTMLSpanElement>(
-        range.commonAncestorContainer,
-        (el) => el.tagName === 'SPAN'
-      );
-      if (enclosingSpan && enclosingSpan.textContent === range.toString()) {
-        clearNestedProp(enclosingSpan);
-        enclosingSpan.style[cssProp] = cssValue || '';
-        if (!enclosingSpan.getAttribute('style')) enclosingSpan.removeAttribute('style');
-        emitChange(editorRef.current.innerHTML);
-        refreshActiveFormats();
-        return;
-      }
+        // Reuse enclosing <span> directly if selection covers its entire text content (keeps HTML clean)
+        const enclosingSpan = findAncestor<HTMLSpanElement>(
+          range.commonAncestorContainer,
+          (el) => el.tagName === 'SPAN'
+        );
+        if (enclosingSpan && enclosingSpan.textContent === range.toString()) {
+          clearNestedProp(enclosingSpan);
+          enclosingSpan.style[cssProp] = cssValue || '';
+          if (!enclosingSpan.getAttribute('style')) enclosingSpan.removeAttribute('style');
+          const nextRange = document.createRange();
+          nextRange.selectNodeContents(enclosingSpan);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+          savedRangeRef.current = nextRange.cloneRange();
+          emitChange(editorRef.current.innerHTML);
+          refreshActiveFormats();
+          return;
+        }
 
       // Fast path when selection sits inside a single text node
       if (range.startContainer === range.endContainer && range.startContainer.nodeType === Node.TEXT_NODE) {
@@ -455,17 +802,26 @@ export default function RichTextEditor({
         savedRangeRef.current = nextRange.cloneRange();
       }
 
-      emitChange(editorRef.current.innerHTML);
-      refreshActiveFormats();
+        emitChange(editorRef.current.innerHTML);
+        refreshActiveFormats();
+      });
     },
-    [emitChange, findAncestor, refreshActiveFormats, restoreSelection, sourceMode]
+    [
+      emitChange,
+      findAncestor,
+      focusAndRestoreSelection,
+      preserveScrollPosition,
+      refreshActiveFormats,
+      sourceMode,
+    ]
   );
 
   const applyBlockTag = (targetTag: BlockStyleTag) => {
     if (sourceMode || !editorRef.current) return;
-    clearImageSelection();
-    editorRef.current.focus();
-    const restored = restoreSelection();
+    preserveScrollPosition(() => {
+      if (!editorRef.current) return;
+      clearImageSelection();
+      const restored = focusAndRestoreSelection();
 
     const sel = window.getSelection();
     if (!restored && sel && sel.rangeCount === 0) {
@@ -519,36 +875,39 @@ export default function RichTextEditor({
       activeSel?.addRange(nextRange);
     }
 
-    saveSelection();
-    emitChange(editorRef.current.innerHTML);
+      saveSelection(false);
+      emitChange(editorRef.current.innerHTML);
+    });
   };
 
   const handleOpenLinkBar = () => {
     if (sourceMode || !editorRef.current) return;
-    saveSelection();
-    clearImageSelection();
-    setOpenPopover(null);
-    setLinkError(null);
+    saveSelection(false);
+    preserveScrollPosition(() => {
+      clearImageSelection();
+      setOpenPopover(null);
+      setLinkError(null);
 
-    const sel = window.getSelection();
-    const anchor = sel?.rangeCount
-      ? findAncestor<HTMLAnchorElement>(sel.anchorNode, (el) => el.tagName === 'A')
-      : null;
+      const sel = window.getSelection();
+      const anchor = sel?.rangeCount
+        ? findAncestor<HTMLAnchorElement>(sel.anchorNode, (el) => el.tagName === 'A')
+        : null;
 
-    if (anchor) {
-      activeAnchorRef.current = anchor;
-      setLinkUrl(anchor.getAttribute('href') || '');
-      setLinkLabel(anchor.textContent || '');
-      setLinkOpenNewTab(anchor.getAttribute('data-same-tab') !== 'true');
-      setLinkEditingExisting(true);
-    } else {
-      activeAnchorRef.current = null;
-      setLinkUrl('');
-      setLinkLabel(sel?.toString() || '');
-      setLinkOpenNewTab(true);
-      setLinkEditingExisting(false);
-    }
-    setLinkOpen(true);
+      if (anchor) {
+        activeAnchorRef.current = anchor;
+        setLinkUrl(anchor.getAttribute('href') || '');
+        setLinkLabel(anchor.textContent || '');
+        setLinkOpenNewTab(anchor.getAttribute('data-same-tab') !== 'true');
+        setLinkEditingExisting(true);
+      } else {
+        activeAnchorRef.current = null;
+        setLinkUrl('');
+        setLinkLabel(sel?.toString() || savedRangeRef.current?.toString() || '');
+        setLinkOpenNewTab(true);
+        setLinkEditingExisting(false);
+      }
+      setLinkOpen(true);
+    });
   };
 
   const configureAnchorAttributes = (anchor: HTMLAnchorElement, href: string, openNewTab: boolean) => {
@@ -580,23 +939,24 @@ export default function RichTextEditor({
     }
     setLinkError(null);
 
-    const existing = activeAnchorRef.current;
-    if (existing && existing.isConnected && editorRef.current.contains(existing)) {
-      configureAnchorAttributes(existing, trimmed, linkOpenNewTab);
-      if (linkLabel.trim()) {
-        existing.textContent = linkLabel.trim();
+    preserveScrollPosition(() => {
+      if (!editorRef.current) return;
+      const existing = activeAnchorRef.current;
+      if (existing && existing.isConnected && editorRef.current.contains(existing)) {
+        configureAnchorAttributes(existing, trimmed, linkOpenNewTab);
+        if (linkLabel.trim()) {
+          existing.textContent = linkLabel.trim();
+        }
+        emitChange(editorRef.current.innerHTML);
+        activeAnchorRef.current = null;
+        setLinkOpen(false);
+        refreshActiveFormats();
+        return;
       }
-      emitChange(editorRef.current.innerHTML);
-      activeAnchorRef.current = null;
-      setLinkOpen(false);
-      refreshActiveFormats();
-      return;
-    }
 
-    editorRef.current.focus();
-    const range = restoreSelection();
-    const sel = window.getSelection();
-    const selectedText = sel?.toString() || '';
+      const range = focusAndRestoreSelection();
+      const sel = window.getSelection();
+      const selectedText = sel?.toString() || '';
 
     if (range && !range.collapsed && (!linkLabel.trim() || linkLabel.trim() === selectedText.trim())) {
       const sentinel = `https://glow-link-sentinel.invalid/${Date.now()}`;
@@ -624,65 +984,74 @@ export default function RichTextEditor({
       savedRangeRef.current = targetRange.cloneRange();
     }
 
-    emitChange(editorRef.current.innerHTML);
-    setLinkOpen(false);
-    setLinkUrl('');
-    setLinkLabel('');
-    refreshActiveFormats();
+      saveSelection(false);
+      emitChange(editorRef.current.innerHTML);
+      setLinkOpen(false);
+      setLinkUrl('');
+      setLinkLabel('');
+    });
   };
 
   const handleRemoveLink = () => {
     if (!editorRef.current) return;
-    const existing =
-      activeAnchorRef.current && activeAnchorRef.current.isConnected
-        ? activeAnchorRef.current
-        : findAncestor<HTMLAnchorElement>(window.getSelection()?.anchorNode || null, (el) => el.tagName === 'A');
+    preserveScrollPosition(() => {
+      if (!editorRef.current) return;
+      const existing =
+        activeAnchorRef.current && activeAnchorRef.current.isConnected
+          ? activeAnchorRef.current
+          : findAncestor<HTMLAnchorElement>(
+              window.getSelection()?.anchorNode || null,
+              (el) => el.tagName === 'A'
+            );
 
-    if (existing && existing.parentNode) {
-      const parent = existing.parentNode;
-      while (existing.firstChild) {
-        parent.insertBefore(existing.firstChild, existing);
+      if (existing && existing.parentNode) {
+        const parent = existing.parentNode;
+        while (existing.firstChild) {
+          parent.insertBefore(existing.firstChild, existing);
+        }
+        parent.removeChild(existing);
+        emitChange(editorRef.current.innerHTML);
+      } else {
+        exec('unlink');
       }
-      parent.removeChild(existing);
-      emitChange(editorRef.current.innerHTML);
-    } else {
-      exec('unlink');
-    }
-    activeAnchorRef.current = null;
-    setLinkOpen(false);
-    refreshActiveFormats();
+      activeAnchorRef.current = null;
+      setLinkOpen(false);
+      refreshActiveFormats();
+    });
   };
 
   const insertHtmlNodeAtCaret = (node: Node, ensureTrailingParagraph = false) => {
     if (!editorRef.current) return;
-    editorRef.current.focus();
-    const range = restoreSelection();
-    const sel = window.getSelection();
+    preserveScrollPosition(() => {
+      if (!editorRef.current) return;
+      const range = focusAndRestoreSelection();
+      const sel = window.getSelection();
 
-    if (range) {
-      range.deleteContents();
-      range.insertNode(node);
-      if (ensureTrailingParagraph && node instanceof HTMLElement) {
-        const after = document.createElement('p');
-        after.innerHTML = '<br>';
-        node.after(after);
-        range.setStart(after, 0);
+      if (range) {
+        range.deleteContents();
+        range.insertNode(node);
+        if (ensureTrailingParagraph && node instanceof HTMLElement) {
+          const after = document.createElement('p');
+          after.innerHTML = '<br>';
+          node.after(after);
+          range.setStart(after, 0);
+        } else {
+          range.setStartAfter(node);
+        }
+        range.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        savedRangeRef.current = range.cloneRange();
       } else {
-        range.setStartAfter(node);
+        editorRef.current.appendChild(node);
+        if (ensureTrailingParagraph) {
+          const after = document.createElement('p');
+          after.innerHTML = '<br>';
+          editorRef.current.appendChild(after);
+        }
       }
-      range.collapse(true);
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      savedRangeRef.current = range.cloneRange();
-    } else {
-      editorRef.current.appendChild(node);
-      if (ensureTrailingParagraph) {
-        const after = document.createElement('p');
-        after.innerHTML = '<br>';
-        editorRef.current.appendChild(after);
-      }
-    }
-    emitChange(editorRef.current.innerHTML);
+      emitChange(editorRef.current.innerHTML);
+    });
   };
 
   const handleInsertTable = (rows: number, cols: number, includeHeader: boolean) => {
@@ -729,120 +1098,131 @@ export default function RichTextEditor({
   };
 
   const handleTableRowAction = (action: 'before' | 'after' | 'delete') => {
-    const cell = getCurrentTableCell();
-    const row = cell?.parentElement as HTMLTableRowElement | null;
-    const table = row?.closest('table');
-    if (!cell || !row || !table || !editorRef.current) return;
+    preserveScrollPosition(() => {
+      const cell = getCurrentTableCell();
+      const row = cell?.parentElement as HTMLTableRowElement | null;
+      const table = row?.closest('table');
+      if (!cell || !row || !table || !editorRef.current) return;
 
-    if (action === 'delete') {
-      const totalRows = table.querySelectorAll('tr').length;
-      if (totalRows <= 1) {
-        const wrap = table.closest('.bb-table-wrap');
-        (wrap || table).remove();
+      if (action === 'delete') {
+        const totalRows = table.querySelectorAll('tr').length;
+        if (totalRows <= 1) {
+          const wrap = table.closest('.bb-table-wrap');
+          (wrap || table).remove();
+        } else {
+          row.remove();
+        }
       } else {
-        row.remove();
+        const colCount = row.cells.length;
+        const newRow = document.createElement('tr');
+        const cellTag = row.parentElement?.tagName === 'THEAD' && action === 'before' ? 'th' : 'td';
+        for (let i = 0; i < colCount; i += 1) {
+          const c = document.createElement(cellTag);
+          c.innerHTML = '<br>';
+          newRow.appendChild(c);
+        }
+        if (action === 'before') row.before(newRow);
+        else if (row.parentElement?.tagName === 'THEAD') {
+          const tbody = table.querySelector('tbody') || table.appendChild(document.createElement('tbody'));
+          tbody.prepend(newRow);
+        } else {
+          row.after(newRow);
+        }
       }
-    } else {
-      const colCount = row.cells.length;
-      const newRow = document.createElement('tr');
-      const cellTag = row.parentElement?.tagName === 'THEAD' && action === 'before' ? 'th' : 'td';
-      for (let i = 0; i < colCount; i += 1) {
-        const c = document.createElement(cellTag);
-        c.innerHTML = '<br>';
-        newRow.appendChild(c);
-      }
-      if (action === 'before') row.before(newRow);
-      else if (row.parentElement?.tagName === 'THEAD') {
-        const tbody = table.querySelector('tbody') || table.appendChild(document.createElement('tbody'));
-        tbody.prepend(newRow);
-      } else {
-        row.after(newRow);
-      }
-    }
-    emitChange(editorRef.current.innerHTML);
-    refreshActiveFormats();
+      emitChange(editorRef.current.innerHTML);
+      refreshActiveFormats();
+    });
   };
 
   const handleTableColAction = (action: 'before' | 'after' | 'delete') => {
-    const cell = getCurrentTableCell();
-    const table = cell?.closest('table');
-    if (!cell || !table || !editorRef.current) return;
-    const colIdx = cell.cellIndex;
-    const allRows = Array.from(table.querySelectorAll('tr'));
+    preserveScrollPosition(() => {
+      const cell = getCurrentTableCell();
+      const table = cell?.closest('table');
+      if (!cell || !table || !editorRef.current) return;
+      const colIdx = cell.cellIndex;
+      const allRows = Array.from(table.querySelectorAll('tr'));
 
-    if (action === 'delete') {
-      const maxCols = Math.max(...allRows.map((r) => r.cells.length));
-      if (maxCols <= 1) {
-        const wrap = table.closest('.bb-table-wrap');
-        (wrap || table).remove();
+      if (action === 'delete') {
+        const maxCols = Math.max(...allRows.map((r) => r.cells.length));
+        if (maxCols <= 1) {
+          const wrap = table.closest('.bb-table-wrap');
+          (wrap || table).remove();
+        } else {
+          allRows.forEach((r) => {
+            if (r.cells[colIdx]) r.deleteCell(colIdx);
+          });
+        }
       } else {
+        const insertIdx = action === 'before' ? colIdx : colIdx + 1;
         allRows.forEach((r) => {
-          if (r.cells[colIdx]) r.deleteCell(colIdx);
+          const tag = r.parentElement?.tagName === 'THEAD' ? 'th' : 'td';
+          const newCell = document.createElement(tag);
+          newCell.innerHTML = tag === 'th' ? 'Header' : '<br>';
+          const refCell = r.cells[insertIdx] || null;
+          r.insertBefore(newCell, refCell);
         });
       }
-    } else {
-      const insertIdx = action === 'before' ? colIdx : colIdx + 1;
-      allRows.forEach((r) => {
-        const tag = r.parentElement?.tagName === 'THEAD' ? 'th' : 'td';
-        const newCell = document.createElement(tag);
-        newCell.innerHTML = tag === 'th' ? 'Header' : '<br>';
-        const refCell = r.cells[insertIdx] || null;
-        r.insertBefore(newCell, refCell);
-      });
-    }
-    emitChange(editorRef.current.innerHTML);
-    refreshActiveFormats();
+      emitChange(editorRef.current.innerHTML);
+      refreshActiveFormats();
+    });
   };
 
   const handleDeleteTable = () => {
-    const cell = getCurrentTableCell();
-    const table = cell?.closest('table');
-    if (!table || !editorRef.current) return;
-    const wrap = table.closest('.bb-table-wrap');
-    (wrap || table).remove();
-    emitChange(editorRef.current.innerHTML);
-    refreshActiveFormats();
+    preserveScrollPosition(() => {
+      const cell = getCurrentTableCell();
+      const table = cell?.closest('table');
+      if (!table || !editorRef.current) return;
+      const wrap = table.closest('.bb-table-wrap');
+      (wrap || table).remove();
+      emitChange(editorRef.current.innerHTML);
+      refreshActiveFormats();
+    });
   };
 
   const insertUploadedImageAtCaret = (uploadedUrl: string, altText: string) => {
     if (!editorRef.current) return;
-    editorRef.current.focus();
+    preserveScrollPosition(() => {
+      if (!editorRef.current) return;
+      const range = focusAndRestoreSelection();
 
-    const img = document.createElement('img');
-    img.setAttribute('src', uploadedUrl);
-    img.setAttribute('data-original-src', uploadedUrl);
-    img.setAttribute('data-align', 'center');
-    img.alt = altText.replace(/\.[^.]+$/, '') || 'Editorial image';
-    img.className = 'rounded-xl my-3 max-w-full h-auto';
-    img.setAttribute('style', 'max-width: 100%; height: auto; display: block; margin-left: auto; margin-right: auto;');
+      const img = document.createElement('img');
+      img.setAttribute('src', uploadedUrl);
+      img.setAttribute('data-original-src', uploadedUrl);
+      img.setAttribute('data-align', 'center');
+      img.alt = altText.replace(/\.[^.]+$/, '') || 'Editorial image';
+      img.className = 'rounded-xl my-3 max-w-full h-auto';
+      img.setAttribute(
+        'style',
+        'max-width: 100%; height: auto; display: block; margin-left: auto; margin-right: auto;'
+      );
 
-    const range = restoreSelection();
-    if (range) {
-      range.deleteContents();
-      range.insertNode(img);
-      const after = document.createElement('p');
-      after.innerHTML = '<br>';
-      const parentBlock = findAncestor<HTMLElement>(img.parentNode, (el) => el.tagName === 'P');
-      if (parentBlock && parentBlock.parentNode === editorRef.current) {
-        parentBlock.after(after);
+      if (range) {
+        range.deleteContents();
+        range.insertNode(img);
+        const after = document.createElement('p');
+        after.innerHTML = '<br>';
+        const parentBlock = findAncestor<HTMLElement>(img.parentNode, (el) => el.tagName === 'P');
+        if (parentBlock && parentBlock.parentNode === editorRef.current) {
+          parentBlock.after(after);
+        } else {
+          img.after(after);
+        }
+        range.setStart(after, 0);
+        range.collapse(true);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        savedRangeRef.current = range.cloneRange();
       } else {
-        img.after(after);
+        editorRef.current.appendChild(img);
+        const after = document.createElement('p');
+        after.innerHTML = '<br>';
+        editorRef.current.appendChild(after);
       }
-      range.setStart(after, 0);
-      range.collapse(true);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      savedRangeRef.current = range.cloneRange();
-    } else {
-      editorRef.current.appendChild(img);
-      const after = document.createElement('p');
-      after.innerHTML = '<br>';
-      editorRef.current.appendChild(after);
-    }
 
-    emitChange(editorRef.current.innerHTML);
-    selectImage(img);
+      emitChange(editorRef.current.innerHTML);
+      selectImage(img);
+    });
   };
 
   const uploadAndInsertFile = async (file: File) => {
@@ -945,68 +1325,94 @@ export default function RichTextEditor({
 
   const handleDeleteSelectedImage = () => {
     if (!selectedImg || !editorRef.current) return;
-    const figure = selectedImg.parentElement?.tagName === 'FIGURE' ? selectedImg.parentElement : null;
-    (figure || selectedImg).remove();
-    clearImageSelection();
-    emitChange(editorRef.current.innerHTML);
+    preserveScrollPosition(() => {
+      if (!selectedImg || !editorRef.current) return;
+      const figure =
+        selectedImg.parentElement?.tagName === 'FIGURE' ? selectedImg.parentElement : null;
+      (figure || selectedImg).remove();
+      clearImageSelection();
+      emitChange(editorRef.current.innerHTML);
+    });
   };
 
   const handleInspectorDimensions = (width: number, height: number) => {
     if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
-    applyImageLayout(selectedImg, { width, height, align: selectedImgMeta.align });
-    setSelectedImgMeta(readImageMeta(selectedImg));
-    setOverlayRevision((r) => r + 1);
-    emitChange(editorRef.current.innerHTML);
+    preserveScrollPosition(() => {
+      if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
+      applyImageLayout(selectedImg, { width, height, align: selectedImgMeta.align });
+      setSelectedImgMeta(readImageMeta(selectedImg));
+      setOverlayRevision((r) => r + 1);
+      emitChange(editorRef.current.innerHTML);
+    });
   };
 
   const handleInspectorAlign = (align: ImageAlignment) => {
     if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
-    applyImageLayout(selectedImg, {
-      width: selectedImgMeta.width,
-      height: selectedImgMeta.height,
-      align,
+    preserveScrollPosition(() => {
+      if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
+      applyImageLayout(selectedImg, {
+        width: selectedImgMeta.width,
+        height: selectedImgMeta.height,
+        align,
+      });
+      setSelectedImgMeta(readImageMeta(selectedImg));
+      setOverlayRevision((r) => r + 1);
+      emitChange(editorRef.current.innerHTML);
     });
-    setSelectedImgMeta(readImageMeta(selectedImg));
-    setOverlayRevision((r) => r + 1);
-    emitChange(editorRef.current.innerHTML);
   };
 
   const handleInspectorAlt = (alt: string) => {
     if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
-    selectedImg.setAttribute('alt', alt);
-    setSelectedImgMeta({ ...selectedImgMeta, alt });
-    emitChange(editorRef.current.innerHTML);
+    preserveScrollPosition(() => {
+      if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
+      selectedImg.setAttribute('alt', alt);
+      setSelectedImgMeta({ ...selectedImgMeta, alt });
+      emitChange(editorRef.current.innerHTML);
+    });
   };
 
   const handleInspectorCaption = (caption: string) => {
     if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
-    updateImageCaptionDom(selectedImg, caption, {
-      width: selectedImgMeta.width,
-      height: selectedImgMeta.height,
-      align: selectedImgMeta.align,
+    preserveScrollPosition(() => {
+      if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
+      updateImageCaptionDom(selectedImg, caption, {
+        width: selectedImgMeta.width,
+        height: selectedImgMeta.height,
+        align: selectedImgMeta.align,
+      });
+      setSelectedImgMeta({ ...selectedImgMeta, caption });
+      setOverlayRevision((r) => r + 1);
+      emitChange(editorRef.current.innerHTML);
     });
-    setSelectedImgMeta({ ...selectedImgMeta, caption });
-    setOverlayRevision((r) => r + 1);
-    emitChange(editorRef.current.innerHTML);
   };
 
   const handleResetImageSize = () => {
     if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
-    const maxW = Math.max(240, (editorRef.current.clientWidth || 680) - 32);
-    const natW = selectedImgMeta.naturalWidth || 600;
-    const natH = selectedImgMeta.naturalHeight || 400;
-    const targetW = Math.min(natW, maxW);
-    const targetH = Math.round((targetW * natH) / natW);
-    applyImageLayout(selectedImg, { width: targetW, height: targetH, align: selectedImgMeta.align });
-    setSelectedImgMeta(readImageMeta(selectedImg));
-    setOverlayRevision((r) => r + 1);
-    emitChange(editorRef.current.innerHTML);
+    preserveScrollPosition(() => {
+      if (!selectedImg || !selectedImgMeta || !editorRef.current) return;
+      const maxW = Math.max(240, (editorRef.current.clientWidth || 680) - 32);
+      const natW = selectedImgMeta.naturalWidth || 600;
+      const natH = selectedImgMeta.naturalHeight || 400;
+      const targetW = Math.min(natW, maxW);
+      const targetH = Math.round((targetW * natH) / natW);
+      applyImageLayout(selectedImg, { width: targetW, height: targetH, align: selectedImgMeta.align });
+      setSelectedImgMeta(readImageMeta(selectedImg));
+      setOverlayRevision((r) => r + 1);
+      emitChange(editorRef.current.innerHTML);
+    });
   };
 
   const toggleSourceMode = () => {
+    cancelPendingScrollRestore();
     clearImageSelection();
     setOpenPopover(null);
     setLinkOpen(false);
+    if (!sourceMode && scrollContainerRef.current) {
+      sourceToggleScrollRef.current = {
+        top: scrollContainerRef.current.scrollTop,
+        left: scrollContainerRef.current.scrollLeft,
+      };
+    }
     if (!sourceMode && editorRef.current) {
       emitChange(editorRef.current.innerHTML);
     }
@@ -1288,11 +1694,13 @@ export default function RichTextEditor({
             saveSelection();
           }}
           onClick={() => {
-            exec('removeFormat');
-            applyInlineStyleToSelection('fontFamily', null);
-            applyInlineStyleToSelection('fontSize', null);
-            applyInlineStyleToSelection('color', null);
-            applyInlineStyleToSelection('backgroundColor', null);
+            preserveScrollPosition(() => {
+              exec('removeFormat');
+              applyInlineStyleToSelection('fontFamily', null);
+              applyInlineStyleToSelection('fontSize', null);
+              applyInlineStyleToSelection('color', null);
+              applyInlineStyleToSelection('backgroundColor', null);
+            });
           }}
           disabled={sourceMode}
           aria-label="Clear formatting"
@@ -1354,7 +1762,7 @@ export default function RichTextEditor({
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setAlignmentBarOpen((open) => !open)}
+            onClick={() => preserveScrollPosition(() => setAlignmentBarOpen((open) => !open))}
             disabled={sourceMode}
             aria-label="Responsive text alignment settings"
             aria-expanded={alignmentBarOpen}
@@ -1549,7 +1957,8 @@ export default function RichTextEditor({
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => preserveScrollPosition(() => setExpanded((v) => !v))}
             aria-label={expanded ? 'Compact editor height' : 'Expand editor height'}
             title={expanded ? 'Compact height' : 'Expand editor height'}
             className={toolBtn(expanded)}
@@ -1582,10 +1991,12 @@ export default function RichTextEditor({
           value={responsiveAlignment || {}}
           previewMode={alignmentPreview}
           inlineAlignCount={inlineAlignCount}
-          onChange={onChangeResponsiveAlignment}
+          onChange={(next) => preserveScrollPosition(() => onChangeResponsiveAlignment(next))}
           onChangePreview={(mode) => {
-            setAlignmentPreview(mode);
-            setOverlayRevision((r) => r + 1);
+            preserveScrollPosition(() => {
+              setAlignmentPreview(mode);
+              setOverlayRevision((r) => r + 1);
+            });
           }}
         />
       )}
@@ -1603,9 +2014,11 @@ export default function RichTextEditor({
           onApply={handleApplyLink}
           onRemove={handleRemoveLink}
           onCancel={() => {
-            setLinkOpen(false);
-            setLinkError(null);
-            activeAnchorRef.current = null;
+            preserveScrollPosition(() => {
+              setLinkOpen(false);
+              setLinkError(null);
+              activeAnchorRef.current = null;
+            });
           }}
         />
       )}
@@ -1642,14 +2055,23 @@ export default function RichTextEditor({
           aria-label="HTML source editor"
           value={value}
           onChange={(e) => emitChange(e.target.value)}
+          onBlur={(e) => {
+            if (
+              onEditorBlur &&
+              !(e.relatedTarget instanceof Node && wrapperRef.current?.contains(e.relatedTarget))
+            ) {
+              onEditorBlur();
+            }
+          }}
           className={`w-full min-w-0 p-4 font-mono text-xs outline-none bg-white overflow-y-auto resize-none ${
             expanded ? 'h-[76vh] max-h-[82vh]' : 'h-[clamp(340px,54vh,640px)] max-h-[72vh]'
           }`}
         />
       ) : (
         <div
+          ref={scrollContainerRef}
           data-testid="editor-scroll-container"
-          className={`overflow-y-auto overflow-x-hidden w-full min-w-0 ${
+          className={`bb-editor-scroll overflow-y-auto overflow-x-hidden w-full min-w-0 ${
             alignmentPreview === 'mobile' ? 'bg-[#FAF6F8] px-2 sm:px-4' : 'bg-white'
           } ${
             expanded ? 'h-[76vh] max-h-[82vh]' : 'h-[clamp(340px,54vh,640px)] max-h-[72vh]'
@@ -1687,9 +2109,20 @@ export default function RichTextEditor({
               }}
               onDragLeave={() => setIsDraggingImage(false)}
               onDrop={handleDrop}
-              onKeyUp={saveSelection}
-              onMouseUp={saveSelection}
-              onBlur={saveSelection}
+              onKeyUp={() => saveSelection(false)}
+              onMouseUp={() => saveSelection(false)}
+              onBlur={(e) => {
+                saveSelection(true);
+                if (
+                  onEditorBlur &&
+                  !(
+                    e.relatedTarget instanceof Node &&
+                    wrapperRef.current?.contains(e.relatedTarget)
+                  )
+                ) {
+                  onEditorBlur();
+                }
+              }}
               className={`w-full min-w-0 max-w-none min-h-[320px] p-4 sm:p-5 pb-10 outline-none bb-prose bb-editor-content text-sm transition-colors ${
                 isDraggingImage ? 'bg-[#FFF0F5]/70 ring-2 ring-inset ring-[#8A9A8B]' : ''
               }`}
