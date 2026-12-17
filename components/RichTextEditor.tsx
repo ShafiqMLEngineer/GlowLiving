@@ -1619,7 +1619,7 @@ export default function RichTextEditor({
               onKeyUp={saveSelection}
               onMouseUp={saveSelection}
               onBlur={saveSelection}
-              className={`min-h-[320px] p-4 sm:p-5 pb-10 outline-none bb-prose text-sm transition-colors ${
+              className={`w-full min-w-0 max-w-none min-h-[320px] p-4 sm:p-5 pb-10 outline-none bb-prose bb-editor-content text-sm transition-colors ${
                 isDraggingImage ? 'bg-[#FFF0F5]/70 ring-2 ring-inset ring-[#8A9A8B]' : ''
               }`}
             />

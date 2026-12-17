@@ -1288,9 +1288,11 @@ export default function AdminDashboardClient({
   const publishedCount = db ? db.posts.filter((p) => p.status !== 'draft').length : 0;
   const draftCount = db ? db.posts.filter((p) => p.status === 'draft').length : 0;
   const activeAdsCount = db ? (db.bannerAds || []).filter((a) => a.enabled).length : 0;
+  const isEditingContent =
+    (tab === 'posts' && Boolean(editingPost)) || (tab === 'pages' && Boolean(editingPage));
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-6">
+    <div className={`${isEditingContent ? 'w-full' : 'max-w-[1360px]'} mx-auto px-4 sm:px-6 py-6`}>
       {/* Global Toast Notification */}
       {toast && (
         <div
@@ -1975,7 +1977,7 @@ export default function AdminDashboardClient({
                         />
                       </div>
 
-                      <div>
+                      <div className="w-full min-w-0">
                         <label className="block text-xs font-medium mb-1">
                           Article Body * (Use H2 for Auto Table of Contents)
                         </label>
@@ -2718,7 +2720,7 @@ export default function AdminDashboardClient({
                           className="w-full px-3.5 py-2 rounded-xl border border-[#2B2B2B]/15 text-sm"
                         />
                       </div>
-                      <div>
+                      <div className="w-full min-w-0">
                         <label className="block text-xs font-medium mb-1">Page Content</label>
                         <RichTextEditor
                           value={editingPage.content || ''}

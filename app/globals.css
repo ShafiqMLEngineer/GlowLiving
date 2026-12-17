@@ -43,6 +43,24 @@
 .bb-prose {
   overflow-wrap: break-word;
   word-break: break-word;
+  text-wrap: wrap;
+}
+
+.bb-prose :is(p, div, li, blockquote, td, th, figcaption, pre) {
+  text-wrap: wrap;
+}
+
+.bb-editor-content {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  text-wrap: wrap;
+}
+
+.bb-editor-content :is(h1, h2, h3, h4, h5, h6, p, div:not(.bb-table-wrap), section, article, center, blockquote, ul, ol, li, pre) {
+  text-wrap: wrap;
+  width: auto !important;
+  max-width: 100% !important;
 }
 
 .bb-prose h1 {
