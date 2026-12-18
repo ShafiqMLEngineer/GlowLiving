@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Monitor, Smartphone, X } from 'lucide-react';
 import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
 import { AlignmentPreviewMode, getResponsiveAlignmentAttrs } from '@/lib/editorUtils';
-import { buildArticleToc } from '@/lib/sanitize';
+import { resolveArticleToc } from '@/lib/sanitize';
 import { PostItem, SiteSettings } from '@/types/blog';
 
 interface PostPreviewModalProps {
@@ -46,7 +46,11 @@ export default function PostPreviewModal({
 
   if (!post) return null;
 
-  const { headings, html } = buildArticleToc(post.content || '<p>No content written yet.</p>');
+  const tocEnabled = post.tocEnabled === true;
+  const { headings, html } = resolveArticleToc(
+    post.content || '<p>No content written yet.</p>',
+    tocEnabled
+  );
   const tags = Array.isArray(post.tags) ? post.tags : [];
   const alignmentAttrs = getResponsiveAlignmentAttrs(
     {
@@ -177,7 +181,7 @@ export default function PostPreviewModal({
                 />
               )}
 
-              {headings.length > 0 && (
+              {tocEnabled && headings.length > 0 && (
                 <div
                   style={{ backgroundColor: settings.blushBg }}
                   className="rounded-xl p-5 mb-6"

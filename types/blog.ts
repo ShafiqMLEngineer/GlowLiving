@@ -165,6 +165,7 @@ export interface PostItem {
   textAlignMobile?: TextAlignment;
   textAlignHeadings?: boolean;
   textAlignOverride?: boolean;
+  tocEnabled?: boolean;
 }
 
 export type PostDraftStatus = 'editing' | 'pending_publish';
@@ -209,6 +210,7 @@ export interface PostDraft {
   textAlignMobile?: TextAlignment;
   textAlignHeadings?: boolean;
   textAlignOverride?: boolean;
+  tocEnabled?: boolean;
   basePostUpdatedAt?: string;
 }
 

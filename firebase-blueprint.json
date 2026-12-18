@@ -73,7 +73,8 @@
         "textAlignDesktop": { "type": "string", "enum": ["left", "center", "right", "justify"] },
         "textAlignMobile": { "type": "string", "enum": ["left", "center", "right", "justify"] },
         "textAlignHeadings": { "type": "boolean" },
-        "textAlignOverride": { "type": "boolean" }
+        "textAlignOverride": { "type": "boolean" },
+        "tocEnabled": { "type": "boolean" }
       },
       "required": ["id", "slug", "title", "category", "categorySlug", "status", "content"]
     },
@@ -113,6 +114,7 @@
         "textAlignMobile": { "type": "string", "enum": ["left", "center", "right", "justify"] },
         "textAlignHeadings": { "type": "boolean" },
         "textAlignOverride": { "type": "boolean" },
+        "tocEnabled": { "type": "boolean" },
         "basePostUpdatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": [

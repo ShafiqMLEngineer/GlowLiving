@@ -98,6 +98,14 @@ export async function POST(req: NextRequest) {
           : existing.textAlignOverride === true
             ? true
             : undefined;
+      const tocEnabled =
+        'tocEnabled' in body
+          ? body.tocEnabled === true
+            ? true
+            : undefined
+          : existing.tocEnabled === true
+            ? true
+            : undefined;
 
       const updated: PostItem = {
         ...existing,
@@ -131,6 +139,8 @@ export async function POST(req: NextRequest) {
       else delete updated.textAlignHeadings;
       if (textAlignOverride === true) updated.textAlignOverride = true;
       else delete updated.textAlignOverride;
+      if (tocEnabled === true) updated.tocEnabled = true;
+      else delete updated.tocEnabled;
 
       db.posts[idx] = updated;
       await writeDb(db);
@@ -171,6 +181,7 @@ export async function POST(req: NextRequest) {
     if (createdAlignMobile) created.textAlignMobile = createdAlignMobile;
     if (body.textAlignHeadings === false) created.textAlignHeadings = false;
     if (body.textAlignOverride === true) created.textAlignOverride = true;
+    if (body.tocEnabled === true) created.tocEnabled = true;
 
     db.posts = [created, ...db.posts];
     await writeDb(db);

@@ -85,6 +85,7 @@ interface RichTextEditorProps {
   responsiveAlignment?: ResponsiveTextAlignment;
   onChangeResponsiveAlignment?: (next: ResponsiveTextAlignment) => void;
   onEditorBlur?: () => void;
+  tocEnabled?: boolean;
 }
 
 type OpenPopover = 'textColor' | 'highlightColor' | 'table' | 'specialChars' | null;
@@ -146,7 +147,9 @@ export default function RichTextEditor({
   responsiveAlignment,
   onChangeResponsiveAlignment,
   onEditorBlur,
+  tocEnabled,
 }: RichTextEditorProps) {
+  const hasTocSetting = typeof tocEnabled === 'boolean';
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -1517,7 +1520,13 @@ export default function RichTextEditor({
         {/* Paragraph / Heading Style */}
         <select
           aria-label="Paragraph and heading style"
-          title="Paragraph & Heading Style (H2 adds to Table of Contents)"
+          title={
+            hasTocSetting
+              ? tocEnabled
+                ? 'Paragraph & Heading Style (H2 appears in top Table of Contents)'
+                : 'Paragraph & Heading Style (Top Table of Contents is OFF)'
+              : 'Paragraph & Heading Style (H2 adds to Table of Contents)'
+          }
           disabled={sourceMode}
           value={activeFormats.block}
           onMouseDown={() => saveSelection()}
@@ -1526,7 +1535,9 @@ export default function RichTextEditor({
         >
           <option value="p">Paragraph</option>
           <option value="h1">Heading 1</option>
-          <option value="h2">Heading 2 (TOC)</option>
+          <option value="h2">
+            {hasTocSetting ? (tocEnabled ? 'Heading 2 (TOC)' : 'Heading 2') : 'Heading 2 (TOC)'}
+          </option>
           <option value="h3">Heading 3</option>
           <option value="h4">Heading 4</option>
           <option value="h5">Heading 5</option>
@@ -2185,8 +2196,17 @@ export default function RichTextEditor({
             {stats.chars.toLocaleString()} {stats.chars === 1 ? 'character' : 'characters'}
           </span>
           <span aria-hidden="true">·</span>
-          <span className="text-[#5E6E5F] font-medium">
-            {tocCount} H2 TOC {tocCount === 1 ? 'section' : 'sections'}
+          <span
+            data-testid="editor-toc-status"
+            className={
+              hasTocSetting && !tocEnabled ? 'text-[#6B6266]' : 'text-[#5E6E5F] font-medium'
+            }
+          >
+            {hasTocSetting
+              ? tocEnabled
+                ? `${tocCount} H2 TOC ${tocCount === 1 ? 'section' : 'sections'} · ON`
+                : `${tocCount} H2 ${tocCount === 1 ? 'heading' : 'headings'} · Top TOC OFF`
+              : `${tocCount} H2 TOC ${tocCount === 1 ? 'section' : 'sections'}`}
           </span>
         </div>
         <div className="text-[11px] text-[#6B6266]">

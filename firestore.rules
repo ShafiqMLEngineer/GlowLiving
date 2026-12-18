@@ -140,7 +140,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
           'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription',
           'comments', 'adsEnabled', 'textAlignDesktop', 'textAlignMobile',
-          'textAlignHeadings', 'textAlignOverride'
+          'textAlignHeadings', 'textAlignOverride', 'tocEnabled'
         ])
         && data.id == postId
         && isValidId(data.id)
@@ -167,7 +167,8 @@ service cloud.firestore {
         && (!('textAlignDesktop' in data) || data.textAlignDesktop in ['left', 'center', 'right', 'justify'])
         && (!('textAlignMobile' in data) || data.textAlignMobile in ['left', 'center', 'right', 'justify'])
         && (!('textAlignHeadings' in data) || data.textAlignHeadings is bool)
-        && (!('textAlignOverride' in data) || data.textAlignOverride is bool);
+        && (!('textAlignOverride' in data) || data.textAlignOverride is bool)
+        && (!('tocEnabled' in data) || data.tocEnabled is bool);
     }
 
     function isValidPostDraft(data, draftId) {
@@ -185,7 +186,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
           'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled',
           'textAlignDesktop', 'textAlignMobile', 'textAlignHeadings',
-          'textAlignOverride', 'basePostUpdatedAt'
+          'textAlignOverride', 'tocEnabled', 'basePostUpdatedAt'
         ])
         && data.id == draftId
         && isValidId(data.id)
@@ -226,6 +227,7 @@ service cloud.firestore {
         && (!('textAlignMobile' in data) || data.textAlignMobile in ['left', 'center', 'right', 'justify'])
         && (!('textAlignHeadings' in data) || data.textAlignHeadings is bool)
         && (!('textAlignOverride' in data) || data.textAlignOverride is bool)
+        && (!('tocEnabled' in data) || data.tocEnabled is bool)
         && isOptString(data, 'basePostUpdatedAt', 40);
     }
 
@@ -384,7 +386,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
           'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription',
           'comments', 'adsEnabled', 'textAlignDesktop', 'textAlignMobile',
-          'textAlignHeadings', 'textAlignOverride'
+          'textAlignHeadings', 'textAlignOverride', 'tocEnabled'
         ]);
       allow delete: if isAdmin() && isValidId(postId);
 
@@ -434,7 +436,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
           'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled',
           'textAlignDesktop', 'textAlignMobile', 'textAlignHeadings',
-          'textAlignOverride', 'basePostUpdatedAt', 'ownerEmail'
+          'textAlignOverride', 'tocEnabled', 'basePostUpdatedAt', 'ownerEmail'
         ])
         && isAdmin();
       allow delete: if isSignedIn()

@@ -50,6 +50,7 @@ export interface PostDraftSnapshot {
   textAlignMobile?: TextAlignment;
   textAlignHeadings?: boolean;
   textAlignOverride?: boolean;
+  tocEnabled?: boolean;
   basePostUpdatedAt?: string;
 }
 
@@ -186,6 +187,7 @@ export function extractDraftSnapshot(
   const textAlignMobile = normalizeTextAlignment(post.textAlignMobile);
   const textAlignHeadings = post.textAlignHeadings === false ? false : undefined;
   const textAlignOverride = post.textAlignOverride === true ? true : undefined;
+  const tocEnabled = post.tocEnabled === true ? true : undefined;
   const baseUpdated = (basePostUpdatedAt ?? post.updatedAt ?? '').trim();
 
   return {
@@ -211,6 +213,7 @@ export function extractDraftSnapshot(
     ...(textAlignMobile ? { textAlignMobile } : {}),
     ...(textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(textAlignOverride === true ? { textAlignOverride: true } : {}),
+    ...(tocEnabled === true ? { tocEnabled: true } : {}),
     ...(baseUpdated ? { basePostUpdatedAt: baseUpdated } : {}),
   };
 }
@@ -242,6 +245,7 @@ export function postDraftToSnapshot(draft: PostDraft): PostDraftSnapshot {
     ...(textAlignMobile ? { textAlignMobile } : {}),
     ...(draft.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(draft.textAlignOverride === true ? { textAlignOverride: true } : {}),
+    ...(draft.tocEnabled === true ? { tocEnabled: true } : {}),
     ...(draft.basePostUpdatedAt ? { basePostUpdatedAt: draft.basePostUpdatedAt } : {}),
   };
 }
@@ -278,6 +282,8 @@ export function applyDraftSnapshotToPost(
   else delete next.textAlignHeadings;
   if (snapshot.textAlignOverride === true) next.textAlignOverride = true;
   else delete next.textAlignOverride;
+  if (snapshot.tocEnabled === true) next.tocEnabled = true;
+  else delete next.tocEnabled;
 
   return {
     post: next,
@@ -308,6 +314,7 @@ export function computeDraftFingerprint(snapshot: PostDraftSnapshot): string {
     textAlignMobile: snapshot.textAlignMobile ?? null,
     textAlignHeadings: snapshot.textAlignHeadings === false ? false : true,
     textAlignOverride: snapshot.textAlignOverride === true,
+    tocEnabled: snapshot.tocEnabled === true,
   });
 }
 

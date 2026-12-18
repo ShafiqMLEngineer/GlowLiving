@@ -410,6 +410,27 @@ export function buildArticleToc(rawHtml: string): {
   };
 }
 
+/**
+ * Returns TOC headings and anchor-linked HTML only when explicitly enabled.
+ * When OFF (default), returns sanitized HTML without generating a TOC or adding toc-* IDs to H2s.
+ */
+export function resolveArticleToc(
+  rawHtml: string,
+  tocEnabled?: boolean
+): {
+  html: string;
+  headings: TocHeading[];
+} {
+  if (tocEnabled === true) {
+    const { html, headings } = buildArticleToc(rawHtml);
+    return { html, headings };
+  }
+  return {
+    html: sanitizeEditorialHtml(rawHtml),
+    headings: [],
+  };
+}
+
 interface TopLevelBoundaries {
   paragraphEnds: number[];
   blockEnds: number[];

@@ -18,7 +18,7 @@ import {
 } from '@/lib/db';
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { fetchPostCommentsRest } from '@/lib/firestoreRest';
-import { buildArticleToc } from '@/lib/sanitize';
+import { resolveArticleToc } from '@/lib/sanitize';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,7 +69,8 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
   const publishedPosts = getPublishedPosts(db.posts);
   const activeBannerAds = getActiveBannerAds(db.bannerAds);
   const categories = await getCategoryCounts(db);
-  const { headings, html: sanitizedArticleHtml } = buildArticleToc(post.content);
+  const tocEnabled = post.tocEnabled === true;
+  const { headings, html: sanitizedArticleHtml } = resolveArticleToc(post.content, tocEnabled);
 
   const sameCat = publishedPosts.filter(
     (p) => p.id !== post.id && p.categorySlug === post.categorySlug
@@ -227,7 +228,7 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
             />
 
             {/* Auto-Generated Table of Contents */}
-            {headings.length > 0 && (
+            {tocEnabled && headings.length > 0 && (
               <div style={{ backgroundColor: db.settings.blushBg }} className="rounded-xl p-5 mb-6">
                 <h2 className="font-display text-base font-semibold mb-2">In This Guide</h2>
                 <ul className="text-xs sm:text-sm space-y-1.5 text-[#2B2B2B] list-disc pl-5">

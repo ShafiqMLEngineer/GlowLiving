@@ -20,6 +20,7 @@ import {
   LocalPostDraftRecord,
   PERMISSION_DENIED_COOLDOWN_MS,
   PostDraftSnapshot,
+  postDraftToSnapshot,
   readActiveEditorSession,
   readLegacyLocalDraft,
   readLocalDraft,
@@ -163,6 +164,7 @@ function makeRemoteDraft(
     ...(snapshot.textAlignMobile ? { textAlignMobile: snapshot.textAlignMobile } : {}),
     ...(snapshot.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(snapshot.textAlignOverride === true ? { textAlignOverride: true } : {}),
+    ...(snapshot.tocEnabled === true ? { tocEnabled: true } : {}),
     ...(snapshot.basePostUpdatedAt ? { basePostUpdatedAt: snapshot.basePostUpdatedAt } : {}),
   };
 }
@@ -256,6 +258,7 @@ test('Scenario 2: All blog fields persist and recover after reload with active e
     textAlignMobile: 'justify',
     textAlignHeadings: false,
     textAlignOverride: true,
+    tocEnabled: true,
   });
 
   writeActiveEditorSession({ draftId, blogId: null, updatedAt: 1_750_000_001_000 }, storage);
@@ -298,9 +301,35 @@ test('Scenario 2: All blog fields persist and recover after reload with active e
     assert.equal(applied.post.textAlignMobile, 'justify');
     assert.equal(applied.post.textAlignHeadings, false);
     assert.equal(applied.post.textAlignOverride, true);
+    assert.equal(applied.post.tocEnabled, true);
     assert.equal(applied.tagsInput, 'Lamps, Warm Glow');
     assert.equal(applied.post.content, edited.content);
   }
+});
+
+test('tocEnabled defaults to OFF, alters draft fingerprint, and clears cleanly when turned OFF', () => {
+  const basePost = makeBasePost();
+  const offSnap = extractDraftSnapshot(basePost);
+  assert.equal(offSnap.tocEnabled, undefined);
+  assert.equal(
+    computeDraftFingerprint(offSnap),
+    computeDraftFingerprint(extractDraftSnapshot({ ...basePost, tocEnabled: false }))
+  );
+
+  const onSnap = extractDraftSnapshot({ ...basePost, tocEnabled: true });
+  assert.equal(onSnap.tocEnabled, true);
+  assert.notEqual(computeDraftFingerprint(offSnap), computeDraftFingerprint(onSnap));
+
+  const remoteOn = makeRemoteDraft('draft_post_p1', 'p1', 2, 1_750_000_010_000, onSnap);
+  const restoredOn = postDraftToSnapshot(remoteOn);
+  assert.equal(restoredOn.tocEnabled, true);
+
+  const appliedOn = applyDraftSnapshotToPost(restoredOn, basePost);
+  assert.equal(appliedOn.post.tocEnabled, true);
+
+  const appliedOff = applyDraftSnapshotToPost(offSnap, appliedOn.post);
+  assert.equal(appliedOff.post.tocEnabled, undefined);
+  assert.equal('tocEnabled' in appliedOff.post, false);
 });
 
 // Scenario 3: Close & reopen browser (empty localStorage) -> recovers from Firestore database draft

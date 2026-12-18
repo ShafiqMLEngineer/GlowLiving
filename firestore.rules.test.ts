@@ -90,6 +90,8 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   assert.ok(rules.includes("'textAlignMobile'"));
   assert.ok(rules.includes("'textAlignHeadings'"));
   assert.ok(rules.includes("'textAlignOverride'"));
+  assert.ok(rules.includes("'tocEnabled'"));
+  assert.ok(rules.includes("(!('tocEnabled' in data) || data.tocEnabled is bool)"));
   assert.ok(rules.includes("in ['left', 'center', 'right', 'justify']"));
   for (const slug of CORE_PAGE_SLUGS) {
     assert.ok(rules.includes(`'${slug}'`), `Missing core page protection for ${slug}`);
@@ -127,5 +129,9 @@ test('firebase-blueprint.json defines PostDraft entity and /postDrafts/{draftId}
   assert.ok(entity.required?.includes('version'));
   assert.ok(entity.required?.includes('clientUpdatedAt'));
   assert.ok(entity.required?.includes('blogId'));
+  assert.ok(entity.properties?.tocEnabled, 'Missing optional tocEnabled on PostDraft');
+  assert.ok(!entity.required?.includes('tocEnabled'), 'tocEnabled must remain optional on PostDraft');
+  assert.ok(blueprint.entities?.Post?.properties?.tocEnabled, 'Missing optional tocEnabled on Post');
+  assert.ok(!blueprint.entities?.Post?.required?.includes('tocEnabled'), 'tocEnabled must remain optional on Post');
   assert.ok(blueprint.firestore?.['/postDrafts/{draftId}'], 'Missing /postDrafts/{draftId} collection');
 });

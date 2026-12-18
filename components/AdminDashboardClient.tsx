@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
 import DraftStatusBadge from '@/components/admin/DraftStatusBadge';
+import TocToggleControl from '@/components/admin/TocToggleControl';
 import { useFirebase } from '@/lib/firebaseProvider';
 import { ResponsiveTextAlignment } from '@/lib/editorUtils';
 import {
@@ -1298,6 +1299,7 @@ export default function AdminDashboardClient({
       ...editingPost,
       tags: parsedTags,
       status: overrideStatus || editingPost.status || 'published',
+      tocEnabled: editingPost.tocEnabled === true,
     };
 
     if (savePostLockRef.current) return;
@@ -1956,6 +1958,11 @@ export default function AdminDashboardClient({
   const handlePostContentChange = useCallback((html: string) => {
     setPostDirty(true);
     setEditingPost((prev) => (prev ? { ...prev, content: html } : prev));
+  }, []);
+
+  const handlePostTocChange = useCallback((enabled: boolean) => {
+    setPostDirty(true);
+    setEditingPost((prev) => (prev ? { ...prev, tocEnabled: enabled } : prev));
   }, []);
 
   const handlePostAlignmentChange = useCallback((next: ResponsiveTextAlignment) => {
@@ -2986,9 +2993,17 @@ export default function AdminDashboardClient({
                       </div>
 
                       <div className="w-full min-w-0">
-                        <label className="block text-xs font-medium mb-1">
-                          Article Body * (Use H2 for Auto Table of Contents)
-                        </label>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-1.5">
+                          <label className="block text-xs font-medium">Article Body *</label>
+                          <span
+                            className="hidden sm:inline-block h-4 w-px bg-[#2B2B2B]/15"
+                            aria-hidden="true"
+                          />
+                          <TocToggleControl
+                            enabled={editingPost.tocEnabled === true}
+                            onChange={handlePostTocChange}
+                          />
+                        </div>
                         <RichTextEditor
                           key={editingPost.id || editingDraftId || 'new-post'}
                           value={editingPost.content || ''}
@@ -2998,6 +3013,7 @@ export default function AdminDashboardClient({
                           responsiveAlignment={postResponsiveAlignment}
                           onChangeResponsiveAlignment={handlePostAlignmentChange}
                           onEditorBlur={handleRichEditorBlur}
+                          tocEnabled={editingPost.tocEnabled === true}
                         />
                       </div>
 

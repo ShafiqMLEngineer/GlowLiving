@@ -358,6 +358,7 @@ function cleanPostForFirestore(post: PostItem): Record<string, unknown> {
   if (alignMobile) payload.textAlignMobile = alignMobile;
   if (post.textAlignHeadings === false) payload.textAlignHeadings = false;
   if (post.textAlignOverride === true) payload.textAlignOverride = true;
+  if (post.tocEnabled === true) payload.tocEnabled = true;
   return payload;
 }
 
@@ -833,6 +834,7 @@ function mapDocToPostDraft(id: string, data: Record<string, unknown>): PostDraft
     ...(alignMobile ? { textAlignMobile: alignMobile } : {}),
     ...(data.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(data.textAlignOverride === true ? { textAlignOverride: true } : {}),
+    ...(data.tocEnabled === true ? { tocEnabled: true } : {}),
     ...(typeof data.basePostUpdatedAt === 'string' && data.basePostUpdatedAt
       ? { basePostUpdatedAt: data.basePostUpdatedAt }
       : {}),
@@ -935,6 +937,7 @@ export async function savePostDraftToFirestore(params: {
           ...(alignMobile ? { textAlignMobile: alignMobile } : {}),
           ...(snapInput.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
           ...(snapInput.textAlignOverride === true ? { textAlignOverride: true } : {}),
+          ...(snapInput.tocEnabled === true ? { tocEnabled: true } : {}),
           ...(basePostUpdatedAt ? { basePostUpdatedAt } : {}),
         };
 
@@ -976,6 +979,7 @@ export async function savePostDraftToFirestore(params: {
               'textAlignMobile',
               'textAlignHeadings',
               'textAlignOverride',
+              'tocEnabled',
               'basePostUpdatedAt',
             ] as const;
             for (const key of optionalKeys) {
@@ -1225,6 +1229,14 @@ export async function savePostToFirestore(
       : existing?.textAlignOverride === true
         ? true
         : undefined;
+  const tocEnabled =
+    'tocEnabled' in draft
+      ? draft.tocEnabled === true
+        ? true
+        : undefined
+      : existing?.tocEnabled === true
+        ? true
+        : undefined;
 
   const savedPost: PostItem = {
     id: validated.id,
@@ -1255,6 +1267,7 @@ export async function savePostToFirestore(
     ...(textAlignMobile ? { textAlignMobile } : {}),
     ...(textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(textAlignOverride === true ? { textAlignOverride: true } : {}),
+    ...(tocEnabled === true ? { tocEnabled: true } : {}),
   };
 
   const firestorePayload = cleanPostForFirestore(savedPost);

@@ -5,6 +5,7 @@ import {
   enforceExternalLinks,
   isExternalHref,
   isSafeUrl,
+  resolveArticleToc,
   sanitizeEditorialHtml,
   splitEditorialHtmlForAds,
 } from './sanitize';
@@ -28,6 +29,28 @@ test('buildArticleToc injects deterministic toc IDs into h2 headings and splits 
   assert.doesNotMatch(toc.firstSectionHtml, /toc-2/);
   assert.match(toc.remainingHtml, /<h2 id="toc-2">Second Section<\/h2>/);
   assert.doesNotMatch(toc.html, /legacy-id/);
+});
+
+test('resolveArticleToc defaults to OFF without adding toc IDs, and generates TOC only when enabled', () => {
+  const sample = '<p>Intro.</p><h2>First Heading</h2><p>Body.</p><h2 style="color: #2B2B2B;">Second Heading</h2>';
+
+  const byDefault = resolveArticleToc(sample);
+  assert.deepEqual(byDefault.headings, []);
+  assert.doesNotMatch(byDefault.html, /id="toc-/);
+  assert.match(byDefault.html, /<h2>First Heading<\/h2>/);
+  assert.match(byDefault.html, /<h2 style="color: #2B2B2B;?">Second Heading<\/h2>/);
+
+  const disabled = resolveArticleToc(sample, false);
+  assert.deepEqual(disabled.headings, []);
+  assert.equal(disabled.html, sanitizeEditorialHtml(sample));
+
+  const enabled = resolveArticleToc(sample, true);
+  assert.deepEqual(enabled.headings, [
+    { id: 'toc-1', text: 'First Heading' },
+    { id: 'toc-2', text: 'Second Heading' },
+  ]);
+  assert.match(enabled.html, /<h2 id="toc-1">First Heading<\/h2>/);
+  assert.match(enabled.html, /<h2 id="toc-2" style="color: #2B2B2B;?">Second Heading<\/h2>/);
 });
 
 test('sanitizeEditorialHtml removes scripts and javascript URLs while preserving safe markup', () => {
