@@ -194,10 +194,10 @@ service cloud.firestore {
         && data.ownerUid == request.auth.uid
         && isReqString(data, 'ownerEmail', 3, 120)
         && data.draftStatus in ['editing', 'pending_publish']
-        && data.version is int
+        && data.version is number
         && data.version >= 1
         && data.version <= 1000000000
-        && data.clientUpdatedAt is int
+        && data.clientUpdatedAt is number
         && data.clientUpdatedAt >= 1000000000000
         && data.clientUpdatedAt <= 9999999999999
         && data.lastSavedAt is timestamp
@@ -426,7 +426,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().lastSavedAt == request.time
-        && existing().version is int
+        && existing().version is number
         && incoming().version > existing().version
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'draftStatus', 'version', 'clientUpdatedAt', 'lastSavedAt', 'updatedAt',

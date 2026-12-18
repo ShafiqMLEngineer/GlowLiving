@@ -12,6 +12,9 @@ export const AUTOSAVE_DEBOUNCE_MS = 1500;
 export const AUTOSAVE_PERIODIC_MS = 20000;
 export const LOCAL_BACKUP_DEBOUNCE_MS = 150;
 export const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 30000] as const;
+export const PERMISSION_DENIED_COOLDOWN_MS = 15000;
+
+export type SessionVerificationVerdict = 'valid' | 'expired' | 'transient';
 
 export const LOCAL_DRAFT_PREFIX = 'glow_post_draft_v2_';
 export const LEGACY_LOCAL_DRAFT_PREFIX = 'glow_draft_post_';
@@ -342,22 +345,35 @@ export function hasMeaningfulDraftContent(
 }
 
 function extractErrorText(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code || '')
-      : '';
+  const obj =
+    typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
+  const code = obj && 'code' in obj ? String(obj.code || '') : '';
   const rawMessage =
-    error instanceof Error ? error.message : typeof error === 'string' ? error : '';
-  let parsedInner = '';
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : obj && typeof obj.message === 'string'
+          ? obj.message
+          : '';
+  const cause =
+    obj && typeof obj.cause === 'object' && obj.cause !== null
+      ? (obj.cause as Record<string, unknown>)
+      : null;
+  const causeCode = cause && 'code' in cause ? String(cause.code || '') : '';
+  const causeMessage = cause && typeof cause.message === 'string' ? cause.message : '';
+  let messageText = rawMessage;
   if (rawMessage.startsWith('{')) {
     try {
-      const parsed = JSON.parse(rawMessage) as { error?: unknown };
-      if (typeof parsed.error === 'string') parsedInner = parsed.error;
+      const parsed = JSON.parse(rawMessage) as { error?: unknown; code?: unknown };
+      if (typeof parsed.error === 'string') {
+        messageText = `${typeof parsed.code === 'string' ? parsed.code : ''} ${parsed.error}`;
+      }
     } catch {
       // Ignore malformed JSON error strings
     }
   }
-  return `${code} ${rawMessage} ${parsedInner}`.toLowerCase();
+  return `${code} ${messageText} ${causeCode} ${causeMessage}`.toLowerCase();
 }
 
 export function isTransientNetworkError(error: unknown): boolean {
@@ -372,7 +388,23 @@ export function isTransientNetworkError(error: unknown): boolean {
     text.includes('deadline-exceeded') ||
     text.includes('aborted') ||
     text.includes('etimedout') ||
-    text.includes('econnreset')
+    text.includes('econnreset') ||
+    text.includes('firestore/internal') ||
+    text.includes('firestore/cancelled') ||
+    text.includes('lookup_failed') ||
+    text.includes('timeout') ||
+    text.includes('http 429') ||
+    text.includes('status 429') ||
+    text.includes('429 too many') ||
+    text.includes('http 500') ||
+    text.includes('status 500') ||
+    text.includes('http 502') ||
+    text.includes('status 502') ||
+    text.includes('http 503') ||
+    text.includes('status 503') ||
+    text.includes('503 service') ||
+    text.includes('http 504') ||
+    text.includes('status 504')
   );
 }
 
@@ -381,7 +413,19 @@ export function isQuotaExceededError(error: unknown): boolean {
   return text.includes('quota exceeded') || text.includes('resource-exhausted');
 }
 
-export function isAuthOrSessionError(error: unknown): boolean {
+export function isPermissionDeniedError(error: unknown): boolean {
+  if (isTransientNetworkError(error)) return false;
+  const text = extractErrorText(error);
+  return (
+    text.includes('permission-denied') ||
+    text.includes('permission_denied') ||
+    text.includes('missing or insufficient permissions') ||
+    text.includes('http 403') ||
+    text.includes('status 403')
+  );
+}
+
+export function isDefinitiveAuthSessionError(error: unknown): boolean {
   if (isTransientNetworkError(error)) return false;
   const text = extractErrorText(error);
   return (
@@ -395,12 +439,17 @@ export function isAuthOrSessionError(error: unknown): boolean {
     text.includes('unauthenticated') ||
     text.includes('authentication required') ||
     text.includes('unauthorized access') ||
-    text.includes('permission-denied') ||
-    text.includes('permission_denied') ||
-    text.includes('missing or insufficient permissions') ||
     text.includes('session expired') ||
-    text.includes('email verification is required')
+    text.includes('email verification is required') ||
+    text.includes('invalid_token') ||
+    text.includes('missing_token') ||
+    text.includes('unverified_email') ||
+    text.includes('not_admin')
   );
+}
+
+export function isAuthOrSessionError(error: unknown): boolean {
+  return isDefinitiveAuthSessionError(error);
 }
 
 export function computeRetryDelayMs(attempt: number): number {
@@ -771,6 +820,7 @@ export interface DraftAutosaveControllerOptions {
   }) => Promise<RemoteDraftSaveResult>;
   onStateChange?: (state: DraftSaveState) => void;
   onAuthExpired?: (message: string) => void;
+  verifySession?: (error: unknown) => Promise<SessionVerificationVerdict>;
   debounceMs?: number;
   periodicMs?: number;
   localDebounceMs?: number;
@@ -787,6 +837,7 @@ export class DraftAutosaveController {
   private readonly saveRemote: DraftAutosaveControllerOptions['saveRemote'];
   private readonly onStateChange?: (state: DraftSaveState) => void;
   private readonly onAuthExpired?: (message: string) => void;
+  private readonly verifySession?: (error: unknown) => Promise<SessionVerificationVerdict>;
   private readonly debounceMs: number;
   private readonly periodicMs: number;
   private readonly localDebounceMs: number;
@@ -813,6 +864,7 @@ export class DraftAutosaveController {
   private status: DraftSaveStatus;
   private retryAttempt = 0;
   private errorMessage: string | null = null;
+  private permissionDeniedAt: number | null = null;
 
   private pausedForAuth = false;
   private pausedForPublish = false;
@@ -830,6 +882,7 @@ export class DraftAutosaveController {
     this.saveRemote = options.saveRemote;
     this.onStateChange = options.onStateChange;
     this.onAuthExpired = options.onAuthExpired;
+    this.verifySession = options.verifySession;
     this.debounceMs = options.debounceMs ?? AUTOSAVE_DEBOUNCE_MS;
     this.periodicMs = options.periodicMs ?? AUTOSAVE_PERIODIC_MS;
     this.localDebounceMs = options.localDebounceMs ?? LOCAL_BACKUP_DEBOUNCE_MS;
@@ -962,7 +1015,21 @@ export class DraftAutosaveController {
       this.retryTimer = null;
     }
     this.retryAttempt = 0;
-    this.errorMessage = null;
+
+    const elapsedSinceDenied =
+      this.status === 'permission_denied' && this.permissionDeniedAt !== null
+        ? this.now() - this.permissionDeniedAt
+        : null;
+    const remainingCooldown =
+      elapsedSinceDenied !== null && elapsedSinceDenied < PERMISSION_DENIED_COOLDOWN_MS
+        ? Math.max(0, PERMISSION_DENIED_COOLDOWN_MS - elapsedSinceDenied)
+        : 0;
+    if (remainingCooldown === 0) {
+      this.errorMessage = null;
+    }
+
+    const nextDebounceMs = Math.max(this.debounceMs, remainingCooldown);
+    const nextPeriodicMs = Math.max(this.periodicMs, remainingCooldown);
 
     if (this.debounceTimer !== null) {
       this.clearTimer(this.debounceTimer);
@@ -970,13 +1037,13 @@ export class DraftAutosaveController {
     this.debounceTimer = this.setTimer(() => {
       this.debounceTimer = null;
       void this.flushNow('debounce');
-    }, this.debounceMs);
+    }, nextDebounceMs);
 
     if (this.periodicTimer === null) {
       this.periodicTimer = this.setTimer(() => {
         this.periodicTimer = null;
         void this.flushNow('periodic');
-      }, this.periodicMs);
+      }, nextPeriodicMs);
     }
 
     this.emit();
@@ -1025,6 +1092,11 @@ export class DraftAutosaveController {
 
   public async flushNow(reason: DraftFlushReason): Promise<boolean> {
     if (this.disposed) return false;
+
+    if (this.status === 'permission_denied' && reason === 'blur') {
+      this.flushLocalNow();
+      return false;
+    }
 
     if (this.debounceTimer !== null) {
       this.clearTimer(this.debounceTimer);
@@ -1133,6 +1205,7 @@ export class DraftAutosaveController {
         this.lastSavedAt = Math.floor(result.savedAt);
         this.retryAttempt = 0;
         this.staleRetryCount = 0;
+        this.permissionDeniedAt = null;
         this.errorMessage = null;
 
         // Refresh local backup metadata with synced version
@@ -1175,11 +1248,48 @@ export class DraftAutosaveController {
           return false;
         }
 
-        if (isAuthOrSessionError(err)) {
-          this.pauseForAuth(
-            'Your administrator session expired while saving. Sign in again to sync your changes.'
-          );
-          return false;
+        const definitiveAuth = isDefinitiveAuthSessionError(err);
+        const permDenied = isPermissionDeniedError(err);
+
+        if (definitiveAuth || permDenied) {
+          if (this.verifySession) {
+            const verdict = await this.verifySession(err).catch(() => 'transient' as const);
+            if (this.disposed) return false;
+            if (verdict === 'expired') {
+              this.pauseForAuth(
+                'Your administrator session expired while saving. Sign in again to sync your changes.'
+              );
+              return false;
+            }
+            if (verdict === 'valid') {
+              this.flushLocalNow();
+              this.permissionDeniedAt = this.now();
+              this.status = permDenied ? 'permission_denied' : 'retrying';
+              this.errorMessage = permDenied
+                ? 'Cloud draft permission denied. Your edits are safely saved locally.'
+                : 'Save failed - Retrying...';
+              if (!permDenied && this.isOnline() && !this.pausedForPublish) {
+                this.retryAttempt += 1;
+                this.scheduleRetry();
+              }
+              this.emit();
+              return false;
+            }
+            // 'transient' -> fall through to transient retry backoff below
+          } else if (definitiveAuth) {
+            this.pauseForAuth(
+              'Your administrator session expired while saving. Sign in again to sync your changes.'
+            );
+            return false;
+          } else {
+            this.flushLocalNow();
+            this.permissionDeniedAt = this.now();
+            this.status = 'permission_denied';
+            this.errorMessage =
+              'Cloud draft permission denied. Your edits are safely saved locally.';
+            this.emit();
+            return false;
+          }
         }
 
         this.flushLocalNow();
@@ -1246,6 +1356,7 @@ export class DraftAutosaveController {
     this.pausedForAuth = false;
     this.retryAttempt = 0;
     this.staleRetryCount = 0;
+    this.permissionDeniedAt = null;
     this.errorMessage = null;
     if (this.hasPendingChanges()) {
       return this.flushNow('resume-auth');

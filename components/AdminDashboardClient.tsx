@@ -48,7 +48,8 @@ import {
   formatDraftSavedTime,
   getPostDraftTimestampMs,
   hasMeaningfulDraftContent,
-  isAuthOrSessionError,
+  isDefinitiveAuthSessionError,
+  isPermissionDeniedError,
   listLocalDrafts,
   LocalPostDraftRecord,
   PostDraftSnapshot,
@@ -199,6 +200,7 @@ export default function AdminDashboardClient({
     user,
     authReady,
     isAdminUser,
+    confirmSessionValidity,
     sendPasswordReset,
     updateUserPassword,
   } = useFirebase();
@@ -283,6 +285,9 @@ export default function AdminDashboardClient({
   const adminDraftsRef = useRef<PostDraft[]>([]);
   const sessionLockedRef = useRef<boolean>(sessionLocked);
   const onSessionExpiredRef = useRef(onSessionExpired);
+  const confirmSessionValidityRef = useRef(confirmSessionValidity);
+  const formBlurTimerRef = useRef<number | null>(null);
+  const lastFormPointerDownRef = useRef<number>(0);
   const didCheckActiveSessionRef = useRef(false);
   const prevSessionLockedRef = useRef<boolean>(sessionLocked);
 
@@ -293,6 +298,29 @@ export default function AdminDashboardClient({
   adminDraftsRef.current = adminDrafts;
   sessionLockedRef.current = sessionLocked;
   onSessionExpiredRef.current = onSessionExpired;
+  confirmSessionValidityRef.current = confirmSessionValidity;
+
+  const cancelFormBlurFlush = useCallback(() => {
+    if (formBlurTimerRef.current !== null) {
+      window.clearTimeout(formBlurTimerRef.current);
+      formBlurTimerRef.current = null;
+    }
+  }, []);
+
+  const notifyIfSessionExpired = useCallback(
+    async (err: unknown, message: string): Promise<boolean> => {
+      if (!isDefinitiveAuthSessionError(err) && !isPermissionDeniedError(err)) {
+        return false;
+      }
+      const verdict = await confirmSessionValidityRef.current(err).catch(() => 'transient' as const);
+      if (verdict === 'expired') {
+        onSessionExpiredRef.current?.(message);
+        return true;
+      }
+      return false;
+    },
+    []
+  );
 
   const showNotice = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -381,10 +409,13 @@ export default function AdminDashboardClient({
         );
       } catch (err) {
         console.error('[AdminDashboard] Failed to load Firestore database:', err);
-        if (dbRef.current && isAuthOrSessionError(err)) {
-          onSessionExpiredRef.current?.(
+        if (
+          dbRef.current &&
+          (await notifyIfSessionExpired(
+            err,
             'Your administrator session expired. Please sign in again to continue.'
-          );
+          ))
+        ) {
           return;
         }
         setDb((prev) => prev || seedData);
@@ -399,7 +430,16 @@ export default function AdminDashboardClient({
         setLoadingDb(false);
       }
     },
-    [authReady, initialAdsTxt, isAdminUser, localMediaFiles, seedData, showNotice, user?.emailVerified]
+    [
+      authReady,
+      initialAdsTxt,
+      isAdminUser,
+      localMediaFiles,
+      notifyIfSessionExpired,
+      seedData,
+      showNotice,
+      user?.emailVerified,
+    ]
   );
 
   useEffect(() => {
@@ -597,6 +637,9 @@ export default function AdminDashboardClient({
     if (draftSaveState.status === 'session_expired') {
       return 'Session expired — saved locally in this browser';
     }
+    if (draftSaveState.status === 'permission_denied') {
+      return 'Draft sync blocked — saved locally in this browser';
+    }
     if (draftSaveState.status === 'retrying') {
       return 'Save failed — retrying automatically (backed up locally)';
     }
@@ -716,8 +759,11 @@ export default function AdminDashboardClient({
             setDraftSaveState(nextState);
           }
         },
+        verifySession: (err) => confirmSessionValidityRef.current(err),
         onAuthExpired: (msg) => {
-          onSessionExpiredRef.current?.(msg);
+          if (draftControllerRef.current === controller) {
+            onSessionExpiredRef.current?.(msg);
+          }
         },
       });
       if (sessionLockedRef.current) {
@@ -735,13 +781,14 @@ export default function AdminDashboardClient({
   // Flush local backup on unmount
   useEffect(() => {
     return () => {
+      cancelFormBlurFlush();
       if (draftControllerRef.current) {
         draftControllerRef.current.flushLocalNow();
         draftControllerRef.current.dispose();
         draftControllerRef.current = null;
       }
     };
-  }, []);
+  }, [cancelFormBlurFlush]);
 
   // Pause autosave when session expires; immediately resume & sync after re-login
   useEffect(() => {
@@ -761,6 +808,8 @@ export default function AdminDashboardClient({
         void ctrl.resumeAfterAuth().then((synced) => {
           if (synced && hadPending) {
             showNotice('Session restored and your draft changes were saved.');
+          } else if (hadPending && !synced) {
+            showNotice('Session restored. Your draft is safely backed up locally.');
           } else {
             showNotice('Session restored. You can continue editing.');
           }
@@ -781,9 +830,14 @@ export default function AdminDashboardClient({
     draftControllerRef.current.notifyChange(snapshot);
   }, [editingPost, postDirty, postTagsInput]);
 
+  const hasEditingPost = Boolean(editingPost);
+
   // Flush edits on tab hide, pagehide, beforeunload, and retry immediately when back online
   useEffect(() => {
-    if (!editingPost) return;
+    if (!hasEditingPost) {
+      cancelFormBlurFlush();
+      return;
+    }
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -809,6 +863,7 @@ export default function AdminDashboardClient({
         st.hasPendingChanges ||
         st.status === 'saving' ||
         st.status === 'retrying' ||
+        st.status === 'permission_denied' ||
         st.status === 'session_expired'
       ) {
         e.preventDefault();
@@ -827,7 +882,7 @@ export default function AdminDashboardClient({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [editingPost]);
+  }, [cancelFormBlurFlush, hasEditingPost]);
 
   const openPostForEditing = useCallback(
     (
@@ -1085,10 +1140,12 @@ export default function AdminDashboardClient({
         try {
           await deletePostDraftFromFirestore(draftId);
         } catch (err) {
-          if (isAuthOrSessionError(err)) {
-            onSessionExpiredRef.current?.(
+          if (
+            await notifyIfSessionExpired(
+              err,
               'Your administrator session expired. Sign in again to discard this draft.'
-            );
+            )
+          ) {
             return;
           }
           showNotice(
@@ -1140,7 +1197,7 @@ export default function AdminDashboardClient({
 
       showNotice('Draft discarded.');
     },
-    [disposeDraftController, openPostForEditing, postTagsInput, showNotice]
+    [disposeDraftController, notifyIfSessionExpired, openPostForEditing, postTagsInput, showNotice]
   );
 
   const handleClosePostEditor = useCallback(() => {
@@ -1152,6 +1209,7 @@ export default function AdminDashboardClient({
           draftSaveState.status === 'saved' ||
           draftSaveState.status === 'saving' ||
           draftSaveState.status === 'retrying' ||
+          draftSaveState.status === 'permission_denied' ||
           draftSaveState.status === 'session_expired')
     );
 
@@ -1322,13 +1380,10 @@ export default function AdminDashboardClient({
       }
     } catch (err) {
       console.error('[AdminDashboard] Save post error:', err);
-      if (isAuthOrSessionError(err)) {
-        ctrl?.pauseForAuth(
-          'Your administrator session expired while publishing. Sign in again — your draft is safely preserved.'
-        );
-        onSessionExpiredRef.current?.(
-          'Your administrator session expired while publishing. Sign in again — your draft is safely preserved.'
-        );
+      const publishExpiredMsg =
+        'Your administrator session expired while publishing. Sign in again — your draft is safely preserved.';
+      if (await notifyIfSessionExpired(err, publishExpiredMsg)) {
+        ctrl?.pauseForAuth(publishExpiredMsg);
       } else {
         ctrl?.resumeAfterPublishFailure();
       }
@@ -2509,15 +2564,33 @@ export default function AdminDashboardClient({
                   {editingPost && (
                     <form
                       onSubmit={(e) => savePost(e)}
+                      onPointerDownCapture={() => {
+                        lastFormPointerDownRef.current = Date.now();
+                      }}
+                      onFocusCapture={cancelFormBlurFlush}
                       onBlurCapture={(e) => {
-                        if (
-                          !(
-                            e.relatedTarget instanceof Node &&
-                            e.currentTarget.contains(e.relatedTarget)
-                          )
-                        ) {
-                          void draftControllerRef.current?.flushNow('blur');
+                        const formEl = e.currentTarget;
+                        if (e.relatedTarget instanceof Node && formEl.contains(e.relatedTarget)) {
+                          cancelFormBlurFlush();
+                          return;
                         }
+                        draftControllerRef.current?.flushLocalNow();
+                        cancelFormBlurFlush();
+                        formBlurTimerRef.current = window.setTimeout(() => {
+                          formBlurTimerRef.current = null;
+                          if (!formEl.isConnected) return;
+                          const active = document.activeElement;
+                          if (active instanceof Node && formEl.contains(active)) return;
+                          if (
+                            (active === null ||
+                              active === document.body ||
+                              active === document.documentElement) &&
+                            Date.now() - lastFormPointerDownRef.current < 300
+                          ) {
+                            return;
+                          }
+                          void draftControllerRef.current?.flushNow('blur');
+                        }, 140);
                       }}
                       className="bg-white rounded-xl p-6 border border-[#2B2B2B]/10 space-y-5"
                     >
@@ -3076,6 +3149,7 @@ export default function AdminDashboardClient({
                           (postDirty ||
                             draftSaveState.status === 'saved' ||
                             draftSaveState.status === 'retrying' ||
+                            draftSaveState.status === 'permission_denied' ||
                             draftSaveState.status === 'session_expired' ||
                             draftSaveState.hasPendingChanges) && (
                             <button

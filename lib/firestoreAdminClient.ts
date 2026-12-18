@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -19,10 +20,16 @@ import {
 } from 'firebase/firestore';
 import { isConfiguredAdminEmail } from '@/lib/adminConfig';
 import { uploadToCloudinary, uploadToCloudinaryWithMeta } from '@/lib/cloudinary';
-import { buildPostDraftId, PostDraftSnapshot } from '@/lib/draftAutosave';
+import {
+  buildPostDraftId,
+  isDefinitiveAuthSessionError,
+  isPermissionDeniedError,
+  isTransientNetworkError,
+  PostDraftSnapshot,
+} from '@/lib/draftAutosave';
 import { normalizeTextAlignment } from '@/lib/editorUtils';
 import { auth, db as firestoreDb } from '@/lib/firebase';
-import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
+import { getFirestoreErrorCode, handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
 import { validateAndProcessAdCode } from '@/lib/adSanitizer';
 import {
@@ -97,23 +104,61 @@ export const CLIENT_DEFAULT_LAYOUT: LayoutSettings = {
   postsPerPage: 4,
 };
 
-const ADMIN_VERIFY_CACHE_TTL_MS = 5 * 60 * 1000;
+const ADMIN_VERIFY_CACHE_TTL_MS = 30 * 60 * 1000;
 let cachedVerifiedAdmin: { uid: string; email: string; expiresAt: number } | null = null;
 
 export function clearVerifiedAdminCache(): void {
   cachedVerifiedAdmin = null;
 }
 
+function utf8CodePointLength(cp: number): number {
+  if (cp <= 0x7f) return 1;
+  if (cp <= 0x7ff) return 2;
+  if (cp <= 0xffff) return 3;
+  return 4;
+}
+
+function truncateUtf8(input: string, maxBytes: number): string {
+  if (!input || maxBytes <= 0) return '';
+  if (input.length * 4 <= maxBytes) return input;
+  let bytes = 0;
+  let i = 0;
+  while (i < input.length) {
+    const cp = input.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const cpBytes = utf8CodePointLength(cp);
+    if (bytes + cpBytes > maxBytes) break;
+    bytes += cpBytes;
+    i += step;
+  }
+  return i === input.length ? input : input.slice(0, i);
+}
+
 function isFirestoreNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const code = (err as { code?: unknown }).code;
+  const code = getFirestoreErrorCode(err).toLowerCase();
   return code === 'not-found' || code === 'firestore/not-found';
+}
+
+function isRetryableAuthCode(err: unknown): boolean {
+  const code = getFirestoreErrorCode(err).toLowerCase();
+  return (
+    code === 'unauthenticated' ||
+    code === 'firestore/unauthenticated' ||
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    code.includes('unauthenticated') ||
+    isPermissionDeniedError(err)
+  );
 }
 
 async function requireVerifiedAdminUser(
   operationType: OperationType,
-  path: string
+  path: string,
+  options?: { forceRefreshToken?: boolean }
 ): Promise<User> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady().catch(() => {});
+  }
   const currentUser = auth.currentUser;
   if (!currentUser) {
     cachedVerifiedAdmin = null;
@@ -142,9 +187,11 @@ async function requireVerifiedAdminUser(
   }
 
   try {
-    await currentUser.getIdToken();
+    await currentUser.getIdToken(Boolean(options?.forceRefreshToken));
   } catch (err) {
-    cachedVerifiedAdmin = null;
+    if (!isTransientNetworkError(err)) {
+      cachedVerifiedAdmin = null;
+    }
     handleFirestoreError(err, operationType, path);
   }
 
@@ -187,11 +234,40 @@ async function requireVerifiedAdminUser(
         expiresAt: now + ADMIN_VERIFY_CACHE_TTL_MS,
       };
     } catch (err) {
+      if (!isTransientNetworkError(err)) {
+        cachedVerifiedAdmin = null;
+      }
       handleFirestoreError(err, operationType, `users/${currentUser.uid}`);
     }
   }
 
   return currentUser;
+}
+
+async function withAdminTokenRefreshRetry<T>(
+  operationType: OperationType,
+  path: string,
+  fn: (user: User) => Promise<T>
+): Promise<T> {
+  const user = await requireVerifiedAdminUser(operationType, path);
+  try {
+    return await fn(user);
+  } catch (err) {
+    if (!isRetryableAuthCode(err) || !auth.currentUser) {
+      throw err;
+    }
+    try {
+      await auth.currentUser.getIdToken(true);
+    } catch (refreshErr) {
+      if (isDefinitiveAuthSessionError(refreshErr)) {
+        cachedVerifiedAdmin = null;
+        handleFirestoreError(refreshErr, operationType, path);
+      }
+      throw err;
+    }
+    cachedVerifiedAdmin = null;
+    return fn(auth.currentUser);
+  }
 }
 
 function cleanSettingsForFirestore(
@@ -769,17 +845,18 @@ function clampDraftEpochMs(raw: number): number {
 }
 
 export async function fetchAdminPostDraftsFromFirestore(): Promise<PostDraft[]> {
-  const currentUser = await requireVerifiedAdminUser(OperationType.LIST, 'postDrafts');
   try {
-    const q = query(
-      collection(firestoreDb, 'postDrafts'),
-      where('ownerUid', '==', currentUser.uid),
-      limit(50)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => mapDocToPostDraft(d.id, d.data() as Record<string, unknown>))
-      .sort((a, b) => (b.clientUpdatedAt || 0) - (a.clientUpdatedAt || 0));
+    return await withAdminTokenRefreshRetry(OperationType.LIST, 'postDrafts', async (currentUser) => {
+      const q = query(
+        collection(firestoreDb, 'postDrafts'),
+        where('ownerUid', '==', currentUser.uid),
+        limit(50)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => mapDocToPostDraft(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => (b.clientUpdatedAt || 0) - (a.clientUpdatedAt || 0));
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'postDrafts');
   }
@@ -809,106 +886,144 @@ export async function savePostDraftToFirestore(params: {
   const draftStatus: PostDraftStatus =
     params.draftStatus === 'pending_publish' ? 'pending_publish' : 'editing';
 
-  const currentUser = await requireVerifiedAdminUser(OperationType.WRITE, `postDrafts/${draftId}`);
-  const ownerEmail = (currentUser.email || '').trim().toLowerCase().slice(0, SCHEMA_LIMITS.emailMax);
   const draftRef = doc(firestoreDb, 'postDrafts', draftId);
   const snapInput = params.snapshot;
-  const safeContent = sanitizeEditorialHtml(snapInput.content || '').slice(0, SCHEMA_LIMITS.contentMax);
+  const safeContent = truncateUtf8(sanitizeEditorialHtml(snapInput.content || ''), SCHEMA_LIMITS.contentMax);
   const alignDesktop = normalizeTextAlignment(snapInput.textAlignDesktop);
   const alignMobile = normalizeTextAlignment(snapInput.textAlignMobile);
-  const basePostUpdatedAt = (snapInput.basePostUpdatedAt || '').trim().slice(0, 40);
-
-  const baseFields: Record<string, unknown> = {
-    id: draftId,
-    blogId,
-    ownerUid: currentUser.uid,
-    ownerEmail,
-    draftStatus,
-    version,
-    clientUpdatedAt,
-    title: (snapInput.title || '').slice(0, SCHEMA_LIMITS.titleMax),
-    slug: (snapInput.slug || '').slice(0, SCHEMA_LIMITS.slugMax),
-    postStatus: snapInput.postStatus === 'draft' ? 'draft' : 'published',
-    category: (snapInput.category || '').slice(0, SCHEMA_LIMITS.categoryNameMax),
-    categorySlug: (snapInput.categorySlug || '').slice(0, 100),
-    tags: normalizeTagList(snapInput.tags),
-    excerpt: (snapInput.excerpt || '').slice(0, SCHEMA_LIMITS.excerptMax),
-    content: safeContent,
-    imageUrl: (snapInput.imageUrl || '').slice(0, SCHEMA_LIMITS.urlMax),
-    author: (snapInput.author || '').slice(0, 100),
-    publishedAt: (snapInput.publishedAt || '').slice(0, 40),
-    readTime: (snapInput.readTime || '').slice(0, 40),
-    featuredInSlider: Boolean(snapInput.featuredInSlider),
-    trending: Boolean(snapInput.trending),
-    seoTitle: (snapInput.seoTitle || '').slice(0, 240),
-    seoDescription: (snapInput.seoDescription || '').slice(0, 500),
-    adsEnabled: snapInput.adsEnabled !== false,
-    ...(alignDesktop ? { textAlignDesktop: alignDesktop } : {}),
-    ...(alignMobile ? { textAlignMobile: alignMobile } : {}),
-    ...(snapInput.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
-    ...(snapInput.textAlignOverride === true ? { textAlignOverride: true } : {}),
-    ...(basePostUpdatedAt ? { basePostUpdatedAt } : {}),
-  };
+  const basePostUpdatedAt = truncateUtf8((snapInput.basePostUpdatedAt || '').trim(), 40);
+  const safeTags = normalizeTagList(snapInput.tags)
+    .map((t) => truncateUtf8(t, SCHEMA_LIMITS.tagMaxLen))
+    .filter(Boolean);
 
   let parentMissing = false;
   try {
-    const result = await runTransaction(firestoreDb, async (tx) => {
-      parentMissing = false;
-      const existingSnap = await tx.get(draftRef);
-      if (existingSnap.exists()) {
-        const existingData = existingSnap.data() as Record<string, unknown>;
-        const existingVersion =
-          typeof existingData.version === 'number' && Number.isFinite(existingData.version)
-            ? Math.floor(existingData.version)
-            : 0;
-        if (version <= existingVersion) {
-          return {
-            status: 'stale' as const,
-            remoteVersion: existingVersion,
-            draft: mapDocToPostDraft(draftId, existingData),
-          };
-        }
-        tx.set(draftRef, {
-          ...baseFields,
-          createdAt: existingData.createdAt ?? serverTimestamp(),
-          updatedAt: serverTimestamp(),
-          lastSavedAt: serverTimestamp(),
-        });
-      } else {
-        if (blogId !== null) {
-          const parentSnap = await tx.get(doc(firestoreDb, 'posts', blogId));
-          if (!parentSnap.exists()) {
-            parentMissing = true;
-            return null;
+    return await withAdminTokenRefreshRetry(
+      OperationType.WRITE,
+      `postDrafts/${draftId}`,
+      async (currentUser) => {
+        const ownerEmail = truncateUtf8(
+          (currentUser.email || '').trim().toLowerCase(),
+          SCHEMA_LIMITS.emailMax
+        );
+        const baseFields: Record<string, unknown> = {
+          id: draftId,
+          blogId,
+          ownerUid: currentUser.uid,
+          ownerEmail,
+          draftStatus,
+          version,
+          clientUpdatedAt,
+          title: truncateUtf8(snapInput.title || '', SCHEMA_LIMITS.titleMax),
+          slug: truncateUtf8(snapInput.slug || '', SCHEMA_LIMITS.slugMax),
+          postStatus: snapInput.postStatus === 'draft' ? 'draft' : 'published',
+          category: truncateUtf8(snapInput.category || '', SCHEMA_LIMITS.categoryNameMax),
+          categorySlug: truncateUtf8(snapInput.categorySlug || '', 100),
+          tags: safeTags,
+          excerpt: truncateUtf8(snapInput.excerpt || '', SCHEMA_LIMITS.excerptMax),
+          content: safeContent,
+          imageUrl: truncateUtf8(snapInput.imageUrl || '', SCHEMA_LIMITS.urlMax),
+          author: truncateUtf8(snapInput.author || '', 100),
+          publishedAt: truncateUtf8(snapInput.publishedAt || '', 40),
+          readTime: truncateUtf8(snapInput.readTime || '', 40),
+          featuredInSlider: Boolean(snapInput.featuredInSlider),
+          trending: Boolean(snapInput.trending),
+          seoTitle: truncateUtf8(snapInput.seoTitle || '', 240),
+          seoDescription: truncateUtf8(snapInput.seoDescription || '', 500),
+          adsEnabled: snapInput.adsEnabled !== false,
+          ...(alignDesktop ? { textAlignDesktop: alignDesktop } : {}),
+          ...(alignMobile ? { textAlignMobile: alignMobile } : {}),
+          ...(snapInput.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
+          ...(snapInput.textAlignOverride === true ? { textAlignOverride: true } : {}),
+          ...(basePostUpdatedAt ? { basePostUpdatedAt } : {}),
+        };
+
+        parentMissing = false;
+        const result = await runTransaction(firestoreDb, async (tx) => {
+          parentMissing = false;
+          const existingSnap = await tx.get(draftRef);
+          if (existingSnap.exists()) {
+            const existingData = existingSnap.data() as Record<string, unknown>;
+            if (existingData.ownerUid !== currentUser.uid) {
+              const ownerErr = new Error('Missing or insufficient permissions.');
+              (ownerErr as Error & { code?: string }).code = 'permission-denied';
+              throw ownerErr;
+            }
+            const existingVersion =
+              typeof existingData.version === 'number' && Number.isFinite(existingData.version)
+                ? Math.floor(existingData.version)
+                : 0;
+            if (version <= existingVersion) {
+              return {
+                status: 'stale' as const,
+                remoteVersion: existingVersion,
+                draft: mapDocToPostDraft(draftId, existingData),
+              };
+            }
+            const {
+              id: _omitId,
+              blogId: _omitBlogId,
+              ownerUid: _omitOwnerUid,
+              ...mutableFields
+            } = baseFields;
+            const updatePatch: Record<string, unknown> = {
+              ...mutableFields,
+              updatedAt: serverTimestamp(),
+              lastSavedAt: serverTimestamp(),
+            };
+            const optionalKeys = [
+              'textAlignDesktop',
+              'textAlignMobile',
+              'textAlignHeadings',
+              'textAlignOverride',
+              'basePostUpdatedAt',
+            ] as const;
+            for (const key of optionalKeys) {
+              if (
+                !Object.prototype.hasOwnProperty.call(updatePatch, key) &&
+                Object.prototype.hasOwnProperty.call(existingData, key)
+              ) {
+                updatePatch[key] = deleteField();
+              }
+            }
+            tx.update(draftRef, updatePatch);
+          } else {
+            if (blogId !== null) {
+              const parentSnap = await tx.get(doc(firestoreDb, 'posts', blogId));
+              if (!parentSnap.exists()) {
+                parentMissing = true;
+                return null;
+              }
+            }
+            tx.set(draftRef, {
+              ...baseFields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+              lastSavedAt: serverTimestamp(),
+            });
           }
-        }
-        tx.set(draftRef, {
-          ...baseFields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-          lastSavedAt: serverTimestamp(),
+
+          const nowIso = new Date(clientUpdatedAt).toISOString();
+          return {
+            status: 'saved' as const,
+            draft: mapDocToPostDraft(draftId, {
+              ...baseFields,
+              lastSavedAt: nowIso,
+              updatedAt: nowIso,
+              createdAt: existingSnap.exists()
+                ? firestoreTimestampToIso((existingSnap.data() as Record<string, unknown>).createdAt) ||
+                  nowIso
+                : nowIso,
+            }),
+          };
         });
+
+        if (parentMissing || !result) {
+          throw new Error('The linked article no longer exists in Firestore.');
+        }
+        return result;
       }
-
-      const nowIso = new Date(clientUpdatedAt).toISOString();
-      return {
-        status: 'saved' as const,
-        draft: mapDocToPostDraft(draftId, {
-          ...baseFields,
-          lastSavedAt: nowIso,
-          updatedAt: nowIso,
-          createdAt: existingSnap.exists()
-            ? firestoreTimestampToIso((existingSnap.data() as Record<string, unknown>).createdAt) ||
-              nowIso
-            : nowIso,
-        }),
-      };
-    });
-
-    if (parentMissing || !result) {
-      throw new Error('The linked article no longer exists in Firestore.');
-    }
-    return result;
+    );
   } catch (err) {
     if (parentMissing) throw err;
     handleFirestoreError(err, OperationType.WRITE, `postDrafts/${draftId}`);
@@ -918,17 +1033,22 @@ export async function savePostDraftToFirestore(params: {
 export async function deletePostDraftFromFirestore(draftId: string): Promise<void> {
   const cleanId = (draftId || '').trim();
   if (!isValidFirestoreId(cleanId)) return;
-  const currentUser = await requireVerifiedAdminUser(OperationType.DELETE, `postDrafts/${cleanId}`);
   const draftRef = doc(firestoreDb, 'postDrafts', cleanId);
   try {
-    await runTransaction(firestoreDb, async (tx) => {
-      const snap = await tx.get(draftRef);
-      if (!snap.exists()) return;
-      const ownerUid = (snap.data() as Record<string, unknown>).ownerUid;
-      if (ownerUid === currentUser.uid) {
-        tx.delete(draftRef);
+    await withAdminTokenRefreshRetry(
+      OperationType.DELETE,
+      `postDrafts/${cleanId}`,
+      async (currentUser) => {
+        await runTransaction(firestoreDb, async (tx) => {
+          const snap = await tx.get(draftRef);
+          if (!snap.exists()) return;
+          const ownerUid = (snap.data() as Record<string, unknown>).ownerUid;
+          if (ownerUid === currentUser.uid) {
+            tx.delete(draftRef);
+          }
+        });
       }
-    });
+    );
   } catch (err) {
     if (isFirestoreNotFoundError(err)) return;
     handleFirestoreError(err, OperationType.DELETE, `postDrafts/${cleanId}`);
@@ -1057,11 +1177,7 @@ export async function savePostToFirestore(
     throw new Error(validated.error);
   }
 
-  const currentUser = await requireVerifiedAdminUser(
-    isExplicitEdit ? OperationType.UPDATE : OperationType.CREATE,
-    `posts/${validated.id}`
-  );
-
+  const postOperationType = isExplicitEdit ? OperationType.UPDATE : OperationType.CREATE;
   const postRef = doc(firestoreDb, 'posts', validated.id);
   const existing = existingPosts.find((p) => p.id === validated.id);
 
@@ -1152,64 +1268,66 @@ export async function savePostToFirestore(
   const deletedDraftIds: string[] = [];
 
   try {
-    await runTransaction(firestoreDb, async (tx) => {
-      deletedDraftIds.length = 0;
-      const postSnap = await tx.get(postRef);
-      const draftRefs = candidateDraftIds.map((id) => doc(firestoreDb, 'postDrafts', id));
-      const draftSnaps = await Promise.all(draftRefs.map((ref) => tx.get(ref)));
+    await withAdminTokenRefreshRetry(
+      postOperationType,
+      `posts/${savedPost.id}`,
+      async (currentUser) => {
+        await runTransaction(firestoreDb, async (tx) => {
+          deletedDraftIds.length = 0;
+          const postSnap = await tx.get(postRef);
+          const draftRefs = candidateDraftIds.map((id) => doc(firestoreDb, 'postDrafts', id));
+          const draftSnaps = await Promise.all(draftRefs.map((ref) => tx.get(ref)));
 
-      let shouldWritePost = true;
-      if (postSnap.exists()) {
-        const liveData = postSnap.data() as Partial<PostItem>;
-        if (Array.isArray(liveData.comments)) {
-          const preservedComments = liveData.comments.slice(0, 50);
-          savedPost.comments = preservedComments;
-          firestorePayload.comments = preservedComments;
-        }
-        const prevClean = cleanPostForFirestore({
-          ...(existing || savedPost),
-          ...liveData,
-          id: savedPost.id,
-        } as PostItem);
-        const allKeys = new Set([...Object.keys(firestorePayload), ...Object.keys(prevClean)]);
-        let postChanged = false;
-        for (const key of allKeys) {
-          if (key === 'updatedAt' || key === 'comments') continue;
-          const hasNext = Object.prototype.hasOwnProperty.call(firestorePayload, key);
-          const hasPrev = Object.prototype.hasOwnProperty.call(prevClean, key);
-          if (
-            hasNext !== hasPrev ||
-            (hasNext && JSON.stringify(firestorePayload[key]) !== JSON.stringify(prevClean[key]))
-          ) {
-            postChanged = true;
-            break;
+          let shouldWritePost = true;
+          if (postSnap.exists()) {
+            const liveData = postSnap.data() as Partial<PostItem>;
+            if (Array.isArray(liveData.comments)) {
+              const preservedComments = liveData.comments.slice(0, 50);
+              savedPost.comments = preservedComments;
+              firestorePayload.comments = preservedComments;
+            }
+            const prevClean = cleanPostForFirestore({
+              ...(existing || savedPost),
+              ...liveData,
+              id: savedPost.id,
+            } as PostItem);
+            const allKeys = new Set([...Object.keys(firestorePayload), ...Object.keys(prevClean)]);
+            let postChanged = false;
+            for (const key of allKeys) {
+              if (key === 'updatedAt' || key === 'comments') continue;
+              const hasNext = Object.prototype.hasOwnProperty.call(firestorePayload, key);
+              const hasPrev = Object.prototype.hasOwnProperty.call(prevClean, key);
+              if (
+                hasNext !== hasPrev ||
+                (hasNext && JSON.stringify(firestorePayload[key]) !== JSON.stringify(prevClean[key]))
+              ) {
+                postChanged = true;
+                break;
+              }
+            }
+            shouldWritePost = postChanged;
+            if (!postChanged && typeof liveData.updatedAt === 'string') {
+              savedPost.updatedAt = liveData.updatedAt;
+            }
           }
-        }
-        shouldWritePost = postChanged;
-        if (!postChanged && typeof liveData.updatedAt === 'string') {
-          savedPost.updatedAt = liveData.updatedAt;
-        }
-      }
 
-      if (shouldWritePost) {
-        tx.set(postRef, firestorePayload);
-      }
+          if (shouldWritePost) {
+            tx.set(postRef, firestorePayload);
+          }
 
-      for (const draftSnap of draftSnaps) {
-        if (!draftSnap.exists()) continue;
-        const ownerUid = (draftSnap.data() as Record<string, unknown>).ownerUid;
-        if (ownerUid === currentUser.uid) {
-          tx.delete(draftSnap.ref);
-          deletedDraftIds.push(draftSnap.id);
-        }
+          for (const draftSnap of draftSnaps) {
+            if (!draftSnap.exists()) continue;
+            const ownerUid = (draftSnap.data() as Record<string, unknown>).ownerUid;
+            if (ownerUid === currentUser.uid) {
+              tx.delete(draftSnap.ref);
+              deletedDraftIds.push(draftSnap.id);
+            }
+          }
+        });
       }
-    });
-  } catch (err) {
-    handleFirestoreError(
-      err,
-      isExplicitEdit ? OperationType.UPDATE : OperationType.CREATE,
-      `posts/${savedPost.id}`
     );
+  } catch (err) {
+    handleFirestoreError(err, postOperationType, `posts/${savedPost.id}`);
   }
 
   const nextPosts = existingPosts.some((p) => p.id === savedPost.id)

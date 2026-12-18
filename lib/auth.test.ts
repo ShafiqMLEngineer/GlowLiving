@@ -201,3 +201,45 @@ test('verifyOrigin allows proxied APP_URL host while rejecting cross-site origin
     else delete process.env.APP_URL;
   }
 });
+
+test('verifyFirebaseIdToken returns lookup_failed on transient 429/503 and invalid_token on Firestore 401', async () => {
+  const token = fakeJwt('transientcase');
+
+  for (const status of [429, 503]) {
+    const idpTransientFetch = (async () =>
+      new Response('{"error":{"message":"TEMP"}}', { status })) as unknown as typeof fetch;
+    const res = await verifyFirebaseIdToken(token, idpTransientFetch);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.reason, 'lookup_failed');
+
+    const fsTransientFetch = (async (url: string | URL | Request) => {
+      if (String(url).includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'zsham433@gmail.com', emailVerified: true }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status });
+    }) as unknown as typeof fetch;
+    const fsRes = await verifyFirebaseIdToken(token, fsTransientFetch);
+    assert.equal(fsRes.ok, false);
+    if (!fsRes.ok) assert.equal(fsRes.reason, 'lookup_failed');
+  }
+
+  const fsUnauthedFetch = (async (url: string | URL | Request) => {
+    if (String(url).includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'uid-admin', email: 'zsham433@gmail.com', emailVerified: true }],
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('{}', { status: 401 });
+  }) as unknown as typeof fetch;
+  const fsUnauthedRes = await verifyFirebaseIdToken(token, fsUnauthedFetch);
+  assert.equal(fsUnauthedRes.ok, false);
+  if (!fsUnauthedRes.ok) assert.equal(fsUnauthedRes.reason, 'invalid_token');
+});

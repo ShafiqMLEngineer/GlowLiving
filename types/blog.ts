@@ -174,6 +174,7 @@ export type DraftSaveStatus =
   | 'saving'
   | 'saved'
   | 'retrying'
+  | 'permission_denied'
   | 'session_expired';
 
 export interface PostDraft {

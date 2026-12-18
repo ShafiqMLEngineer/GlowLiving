@@ -43,8 +43,13 @@ export async function POST(req: NextRequest) {
 
   const verified = await verifyFirebaseIdToken(token);
   if (!verified.ok) {
-    const status = verified.reason === 'not_admin' || verified.reason === 'unverified_email' ? 403 : 401;
-    return NextResponse.json({ error: 'Unauthorized', reason: verified.reason }, { status });
+    const status =
+      verified.reason === 'lookup_failed'
+        ? 503
+        : verified.reason === 'not_admin' || verified.reason === 'unverified_email'
+          ? 403
+          : 401;
+    return NextResponse.json({ error: status === 503 ? 'Service temporarily unavailable' : 'Unauthorized', reason: verified.reason }, { status });
   }
 
   const res = NextResponse.json({

@@ -76,9 +76,9 @@ export default function DecorAdminDashboardShell({ initialData }: DecorAdminDash
   }, [adminCheckLoading, authReady, hasAuthenticatedOnce, isAdminUser, router, signOutUser, user]);
 
   const handleSessionExpired = useCallback((reason?: string) => {
-    setManualSessionReason(
-      reason || 'Your administrator session has expired. Please sign in again to continue editing.'
-    );
+    const nextReason =
+      reason || 'Your administrator session has expired. Please sign in again to continue editing.';
+    setManualSessionReason((prev) => (prev === nextReason ? prev : nextReason));
   }, []);
 
   const handleReauthenticated = useCallback(() => {

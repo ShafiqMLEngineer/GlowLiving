@@ -28,6 +28,27 @@ export default function DraftStatusBadge({
         <span>Session expired — saved locally</span>
       </span>
     );
+  } else if (state.status === 'permission_denied') {
+    content = (
+      <span
+        data-testid="draft-status-text"
+        title={state.errorMessage || undefined}
+        className="inline-flex items-center gap-1.5 text-amber-800 font-medium"
+      >
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+        <span>Draft sync blocked — saved locally</span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="ml-1 inline-flex items-center gap-1 underline text-[#2B2B2B] hover:text-amber-900 cursor-pointer"
+          >
+            <RotateCw className="w-3 h-3" />
+            <span>Retry now</span>
+          </button>
+        )}
+      </span>
+    );
   } else if (state.status === 'retrying') {
     content = (
       <span

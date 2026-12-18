@@ -13,8 +13,12 @@ import {
   extractDraftSnapshot,
   hasMeaningfulDraftContent,
   isAuthOrSessionError,
+  isDefinitiveAuthSessionError,
+  isPermissionDeniedError,
+  isTransientNetworkError,
   listLocalDrafts,
   LocalPostDraftRecord,
+  PERMISSION_DENIED_COOLDOWN_MS,
   PostDraftSnapshot,
   readActiveEditorSession,
   readLegacyLocalDraft,
@@ -627,8 +631,29 @@ test('Scenario 10: Newer unsynchronized local edits surface conflict prompt and 
   assert.equal(readLegacyLocalDraft('post-99', makeBasePost({ id: 'post-99' }), draftId, storage), null);
 
   // Error classification & deterministic IDs & no-op baseline revert
-  assert.equal(isAuthOrSessionError(new Error('permission-denied')), true);
+  assert.equal(isAuthOrSessionError(new Error('permission-denied')), false);
+  assert.equal(isPermissionDeniedError(new Error('permission-denied')), true);
+  assert.equal(
+    isPermissionDeniedError(
+      new Error(
+        JSON.stringify({
+          error: 'Missing or insufficient permissions.',
+          operationType: 'write',
+          path: 'postDrafts/draft-offline-guide',
+        })
+      )
+    ),
+    true
+  );
+  assert.equal(isDefinitiveAuthSessionError(new Error('auth/id-token-expired')), true);
+  assert.equal(isDefinitiveAuthSessionError(new Error('FirebaseError: unauthenticated')), true);
   assert.equal(isAuthOrSessionError(new Error('FirebaseError: unavailable')), false);
+  assert.equal(isTransientNetworkError(new Error('HTTP 503 lookup_failed')), true);
+  assert.equal(isTransientNetworkError(new Error('HTTP 429 Too Many Requests')), true);
+  assert.equal(
+    isTransientNetworkError(new Error('Saved document 503429 successfully')),
+    false
+  );
   assert.equal(buildPostDraftId('post-1'), buildPostDraftId('post-1'));
   const baseFp = computeDraftFingerprint(baseline);
   assert.equal(hasMeaningfulDraftContent(baseline, false, baseFp), false);
@@ -659,5 +684,251 @@ test('Reverting edits back to baseline before first save clears pending state', 
   assert.equal(controller.hasPendingChanges(), false);
   clock.advance(AUTOSAVE_PERIODIC_MS);
   assert.equal(remoteCalls, 0);
+  controller.dispose();
+});
+
+async function drainMicrotasks(rounds = 8): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+test('permission-denied with valid verified session stays in permission_denied, cools down, ignores blur, and recovers on manual retry', async () => {
+  const clock = new FakeClock();
+  const storage = new MemoryStorage();
+  const draftId = buildPostDraftId('post-perm-valid');
+  let mode: 'deny' | 'ok' = 'deny';
+  let remoteCalls = 0;
+  let verifyCalls = 0;
+  let authExpiredCalls = 0;
+
+  const controller = new DraftAutosaveController({
+    draftId,
+    blogId: 'post-perm-valid',
+    baselineSnapshot: makeSnapshot({ title: 'Initial' }),
+    saveLocal: (rec) => writeLocalDraft(rec, storage),
+    saveRemote: async ({ version }) => {
+      remoteCalls += 1;
+      if (mode === 'deny') {
+        const err = new Error('Missing or insufficient permissions.');
+        (err as Error & { code?: string }).code = 'permission-denied';
+        throw err;
+      }
+      return { status: 'saved', version, savedAt: clock.nowMs };
+    },
+    verifySession: async () => {
+      verifyCalls += 1;
+      return 'valid';
+    },
+    onAuthExpired: () => {
+      authExpiredCalls += 1;
+    },
+    periodicMs: 1000,
+    now: () => clock.nowMs,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  controller.notifyChange(makeSnapshot({ title: 'Edit 1' }));
+  clock.advance(AUTOSAVE_DEBOUNCE_MS);
+  await drainMicrotasks();
+
+  assert.equal(remoteCalls, 1);
+  assert.equal(verifyCalls, 1);
+  assert.equal(authExpiredCalls, 0);
+  assert.equal(controller.getState().status, 'permission_denied');
+  assert.equal(readLocalDraft(draftId, storage)?.snapshot.title, 'Edit 1');
+
+  // Blur during permission_denied saves locally without firing another 403
+  const blurOk = await controller.flushNow('blur');
+  assert.equal(blurOk, false);
+  assert.equal(remoteCalls, 1);
+
+  // Rapid edits during cooldown do not spam remote saves, even with short periodicMs
+  controller.notifyChange(makeSnapshot({ title: 'Edit 2' }));
+  clock.advance(5000);
+  await drainMicrotasks();
+  assert.equal(remoteCalls, 1);
+  assert.equal(readLocalDraft(draftId, storage)?.snapshot.title, 'Edit 2');
+
+  // Once backend allows writes again, manual retry succeeds immediately
+  mode = 'ok';
+  const retried = await controller.flushNow('manual-retry');
+  assert.equal(retried, true);
+  assert.equal(remoteCalls, 2);
+  assert.equal(authExpiredCalls, 0);
+  assert.equal(controller.getState().status, 'saved');
+  controller.dispose();
+});
+
+test('permission-denied with transient verification verdict enters retrying backoff without expiring session', async () => {
+  const clock = new FakeClock();
+  let attempt = 0;
+  let authExpiredCalls = 0;
+
+  const controller = new DraftAutosaveController({
+    draftId: buildPostDraftId('post-perm-transient'),
+    blogId: 'post-perm-transient',
+    baselineSnapshot: makeSnapshot({ title: 'Start' }),
+    saveLocal: () => {},
+    saveRemote: async ({ version }) => {
+      attempt += 1;
+      if (attempt === 1) {
+        const err = new Error('permission-denied');
+        (err as Error & { code?: string }).code = 'permission-denied';
+        throw err;
+      }
+      return { status: 'saved', version, savedAt: clock.nowMs };
+    },
+    verifySession: async () => 'transient',
+    onAuthExpired: () => {
+      authExpiredCalls += 1;
+    },
+    now: () => clock.nowMs,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  controller.notifyChange(makeSnapshot({ title: 'Transient edit' }));
+  clock.advance(AUTOSAVE_DEBOUNCE_MS);
+  await drainMicrotasks();
+
+  assert.equal(controller.getState().status, 'retrying');
+  assert.equal(authExpiredCalls, 0);
+
+  clock.advance(computeRetryDelayMs(1));
+  await drainMicrotasks();
+
+  assert.equal(attempt, 2);
+  assert.equal(controller.getState().status, 'saved');
+  assert.equal(authExpiredCalls, 0);
+  controller.dispose();
+});
+
+test('confirmed expired session pauses once and resumeAfterAuth syncs pending edits', async () => {
+  const clock = new FakeClock();
+  let expired = true;
+  let authExpiredCalls = 0;
+  let syncedTitles: string[] = [];
+
+  const controller = new DraftAutosaveController({
+    draftId: buildPostDraftId('post-expired'),
+    blogId: 'post-expired',
+    baselineSnapshot: makeSnapshot({ title: 'Initial' }),
+    saveLocal: () => {},
+    saveRemote: async ({ version, snapshot }) => {
+      if (expired) {
+        const err = new Error('unauthenticated');
+        (err as Error & { code?: string }).code = 'unauthenticated';
+        throw err;
+      }
+      syncedTitles.push(snapshot.title);
+      return { status: 'saved', version, savedAt: clock.nowMs };
+    },
+    verifySession: async () => (expired ? 'expired' : 'valid'),
+    onAuthExpired: () => {
+      authExpiredCalls += 1;
+    },
+    now: () => clock.nowMs,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  controller.notifyChange(makeSnapshot({ title: 'Draft before expiry' }));
+  clock.advance(AUTOSAVE_DEBOUNCE_MS);
+  await drainMicrotasks();
+
+  assert.equal(controller.getState().status, 'session_expired');
+  assert.equal(authExpiredCalls, 1);
+
+  // Additional edit while locked stays preserved without duplicate modal callback
+  controller.notifyChange(makeSnapshot({ title: 'Draft during lock' }));
+  clock.advance(PERMISSION_DENIED_COOLDOWN_MS);
+  await drainMicrotasks();
+  assert.equal(authExpiredCalls, 1);
+
+  expired = false;
+  const ok = await controller.resumeAfterAuth();
+  assert.equal(ok, true);
+  assert.equal(controller.getState().status, 'saved');
+  assert.deepEqual(syncedTitles, ['Draft during lock']);
+  controller.dispose();
+});
+
+test('permission-denied without verifySession never triggers onAuthExpired', async () => {
+  const clock = new FakeClock();
+  let authExpiredCalls = 0;
+
+  const controller = new DraftAutosaveController({
+    draftId: buildPostDraftId('post-noverify'),
+    blogId: 'post-noverify',
+    baselineSnapshot: makeSnapshot({ title: 'Base' }),
+    saveLocal: () => {},
+    saveRemote: async () => {
+      const err = new Error('Missing or insufficient permissions.');
+      (err as Error & { code?: string }).code = 'permission-denied';
+      throw err;
+    },
+    onAuthExpired: () => {
+      authExpiredCalls += 1;
+    },
+    now: () => clock.nowMs,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  controller.notifyChange(makeSnapshot({ title: 'Changed' }));
+  clock.advance(AUTOSAVE_DEBOUNCE_MS);
+  await drainMicrotasks();
+
+  assert.equal(controller.getState().status, 'permission_denied');
+  assert.equal(authExpiredCalls, 0);
+  controller.dispose();
+});
+
+test('continuous 15-minute editing session keeps session active with monotonic versions', async () => {
+  const clock = new FakeClock();
+  const savedVersions: number[] = [];
+  let authExpiredCalls = 0;
+
+  const controller = new DraftAutosaveController({
+    draftId: buildPostDraftId('post-long-session'),
+    blogId: 'post-long-session',
+    baselineSnapshot: makeSnapshot({ title: 'Long Guide', content: '<p>Start</p>' }),
+    saveLocal: () => {},
+    saveRemote: async ({ version }) => {
+      savedVersions.push(version);
+      return { status: 'saved', version, savedAt: clock.nowMs };
+    },
+    verifySession: async () => 'valid',
+    onAuthExpired: () => {
+      authExpiredCalls += 1;
+    },
+    now: () => clock.nowMs,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  // Simulate 180 edits spaced every 5 seconds (15 minutes total) with font/alignment tweaks
+  const alignments = ['left', 'center', 'right', 'justify'] as const;
+  for (let i = 1; i <= 180; i += 1) {
+    controller.notifyChange(
+      makeSnapshot({
+        title: `Long Guide v${i}`,
+        content: `<p style="font-size:${14 + (i % 8)}px">Paragraph ${i}</p>`,
+        textAlignDesktop: alignments[i % 4],
+        textAlignMobile: alignments[(i + 1) % 4],
+      })
+    );
+    clock.advance(5000);
+    await drainMicrotasks(4);
+  }
+
+  assert.equal(authExpiredCalls, 0);
+  assert.equal(controller.getState().status, 'saved');
+  assert.ok(savedVersions.length >= 150, `Expected frequent saves, got ${savedVersions.length}`);
+  for (let i = 1; i < savedVersions.length; i += 1) {
+    assert.ok(savedVersions[i] > savedVersions[i - 1], 'Saved versions must be strictly monotonic');
+  }
   controller.dispose();
 });

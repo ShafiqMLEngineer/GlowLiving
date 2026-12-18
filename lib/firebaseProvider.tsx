@@ -1,6 +1,14 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   EmailAuthProvider,
   onIdTokenChanged,
@@ -15,10 +23,22 @@ import {
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, testConnection } from '@/lib/firebase';
 import { isConfiguredAdminEmail } from '@/lib/adminConfig';
-import { isAuthOrSessionError, isTransientNetworkError } from '@/lib/draftAutosave';
+import {
+  isDefinitiveAuthSessionError,
+  SessionVerificationVerdict,
+} from '@/lib/draftAutosave';
 
-const PROACTIVE_REFRESH_INTERVAL_MS = 45 * 60 * 1000;
+const PROACTIVE_REFRESH_INTERVAL_MS = 40 * 60 * 1000;
 const VISIBILITY_REFRESH_STALE_MS = 30 * 60 * 1000;
+const MIN_BACKGROUND_SYNC_GAP_MS = 10 * 1000;
+const MIN_VISIBILITY_ATTEMPT_GAP_MS = 60 * 1000;
+
+type SessionCookieSyncResult =
+  | 'synced'
+  | 'cookie_blocked'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'transient';
 
 interface FirebaseContextValue {
   user: User | null;
@@ -32,6 +52,7 @@ interface FirebaseContextValue {
   sessionExpiredReason: string | null;
   notifySessionExpired: (reason?: string) => void;
   clearSessionExpired: () => void;
+  confirmSessionValidity: (error?: unknown) => Promise<SessionVerificationVerdict>;
   signInWithEmailPassword: (email: string, password: string) => Promise<User>;
   signOutUser: () => Promise<void>;
   sendVerificationEmail: () => Promise<void>;
@@ -52,6 +73,7 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   sessionExpiredReason: null,
   notifySessionExpired: () => {},
   clearSessionExpired: () => {},
+  confirmSessionValidity: async () => 'transient',
   signInWithEmailPassword: async () => {
     throw new Error('FirebaseProvider not mounted');
   },
@@ -97,7 +119,10 @@ class FirebaseErrorBoundary extends React.Component<
   }
 }
 
-async function syncServerSessionCookie(idToken: string | null): Promise<boolean> {
+async function syncServerSessionCookie(
+  idToken: string | null,
+  options?: { verifyCookie?: boolean }
+): Promise<SessionCookieSyncResult> {
   try {
     if (idToken) {
       const res = await fetch('/api/auth/session', {
@@ -110,15 +135,44 @@ async function syncServerSessionCookie(idToken: string | null): Promise<boolean>
         credentials: 'include',
         body: JSON.stringify({ action: 'sync' }),
       });
-      if (!res.ok) return false;
+      if (res.status === 429 || res.status >= 500) {
+        return 'transient';
+      }
+      if (res.status === 401) {
+        return 'unauthorized';
+      }
+      if (res.status === 403) {
+        try {
+          const errBody = (await res.json()) as { reason?: string };
+          if (errBody.reason === 'not_admin' || errBody.reason === 'unverified_email') {
+            return 'forbidden';
+          }
+        } catch {
+          // Ignore unreadable body
+        }
+        return 'transient';
+      }
+      if (!res.ok) {
+        return 'transient';
+      }
+      if (!options?.verifyCookie) {
+        return 'synced';
+      }
       const checkRes = await fetch('/api/auth/session', {
         method: 'GET',
         credentials: 'include',
         cache: 'no-store',
       });
-      if (!checkRes.ok) return false;
-      const data = (await checkRes.json()) as { authenticated?: boolean };
-      return Boolean(data.authenticated);
+      if (checkRes.status === 429 || checkRes.status >= 500) {
+        return 'transient';
+      }
+      if (!checkRes.ok) {
+        return 'cookie_blocked';
+      }
+      const data = (await checkRes.json()) as { authenticated?: boolean; reason?: string };
+      if (data.authenticated) return 'synced';
+      if (data.reason === 'lookup_failed') return 'transient';
+      return 'cookie_blocked';
     }
     await fetch('/api/auth/session', {
       method: 'POST',
@@ -129,9 +183,9 @@ async function syncServerSessionCookie(idToken: string | null): Promise<boolean>
       credentials: 'include',
       body: JSON.stringify({ action: 'logout' }),
     });
-    return false;
+    return 'unauthorized';
   } catch {
-    return false;
+    return 'transient';
   }
 }
 
@@ -151,18 +205,85 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const explicitSignOutRef = useRef(false);
   const roleEvalSeqRef = useRef(0);
   const lastTokenSyncAtRef = useRef(0);
+  const lastRefreshAttemptAtRef = useRef(0);
+  const sessionSyncedRef = useRef(false);
+  const inFlightVerifyRef = useRef<Promise<SessionVerificationVerdict> | null>(null);
+
+  const updateSessionSynced = useCallback((next: boolean) => {
+    sessionSyncedRef.current = next;
+    setSessionSynced((prev) => (prev === next ? prev : next));
+  }, []);
 
   const notifySessionExpired = useCallback((reason?: string) => {
+    const nextReason =
+      reason || 'Your administrator session has expired. Please sign in again to continue editing.';
     setSessionExpired(true);
-    setSessionExpiredReason(
-      reason || 'Your administrator session has expired. Please sign in again to continue editing.'
-    );
+    setSessionExpiredReason((prev) => (prev === nextReason ? prev : nextReason));
   }, []);
 
   const clearSessionExpired = useCallback(() => {
     setSessionExpired(false);
     setSessionExpiredReason(null);
   }, []);
+
+  const confirmSessionValidity = useCallback(
+    async (_error?: unknown): Promise<SessionVerificationVerdict> => {
+      if (inFlightVerifyRef.current) {
+        return inFlightVerifyRef.current;
+      }
+
+      const run = (async (): Promise<SessionVerificationVerdict> => {
+        try {
+          if (typeof auth.authStateReady === 'function') {
+            await auth.authStateReady().catch(() => {});
+          }
+          const current = auth.currentUser;
+          if (!current) {
+            return 'expired';
+          }
+          if (!isConfiguredAdminEmail(current.email) || !current.emailVerified) {
+            return 'expired';
+          }
+
+          lastRefreshAttemptAtRef.current = Date.now();
+          let freshToken: string;
+          try {
+            freshToken = await current.getIdToken(true);
+          } catch (err) {
+            return isDefinitiveAuthSessionError(err) ? 'expired' : 'transient';
+          }
+
+          const syncResult = await syncServerSessionCookie(freshToken, { verifyCookie: false });
+          if (syncResult === 'synced' || syncResult === 'cookie_blocked') {
+            lastTokenSyncAtRef.current = Date.now();
+            if (syncResult === 'synced') {
+              updateSessionSynced(true);
+            }
+            return 'valid';
+          }
+          if (syncResult === 'unauthorized' || syncResult === 'forbidden') {
+            verifiedUidRef.current = null;
+            setIsAdminUser(false);
+            updateSessionSynced(false);
+            return 'expired';
+          }
+          return 'transient';
+        } catch {
+          return 'transient';
+        }
+      })();
+
+      inFlightVerifyRef.current = run;
+      try {
+        return await run;
+      } finally {
+        if (inFlightVerifyRef.current === run) {
+          inFlightVerifyRef.current = null;
+        }
+      }
+    },
+    [updateSessionSynced]
+  );
 
   const evaluateUserRole = useCallback(
     async (nextUser: User | null, options?: { background?: boolean }) => {
@@ -179,7 +300,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         verifiedUidRef.current = null;
         setIsAdminUser(false);
         setAdminRole(null);
-        setSessionSynced(false);
+        updateSessionSynced(false);
         if (preserveAccessErrorRef.current) {
           setAdminAccessError(preserveAccessErrorRef.current);
           preserveAccessErrorRef.current = null;
@@ -202,7 +323,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         preserveAccessErrorRef.current = 'Unauthorized access';
         setIsAdminUser(false);
         setAdminRole(null);
-        setSessionSynced(false);
+        updateSessionSynced(false);
         setAdminAccessError('Unauthorized access');
         setAdminCheckLoading(false);
         setAuthReady(true);
@@ -221,7 +342,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         verifiedUidRef.current = null;
         setIsAdminUser(false);
         setAdminRole(null);
-        setSessionSynced(false);
+        updateSessionSynced(false);
         setAdminAccessError(
           `Email verification is required for ${nextUser.email || 'this account'}. Click "Send Verification Email", confirm the link in your inbox, then click "I Verified My Email".`
         );
@@ -240,12 +361,39 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         // On background token refreshes for the already-verified admin, refresh the session cookie
         // without unmounting or blocking the active editor UI.
         if (isSameVerifiedAdmin && options?.background) {
+          const latestSyncActivity = Math.max(
+            lastTokenSyncAtRef.current,
+            lastRefreshAttemptAtRef.current
+          );
+          if (
+            sessionSyncedRef.current &&
+            Date.now() - latestSyncActivity < MIN_BACKGROUND_SYNC_GAP_MS
+          ) {
+            return;
+          }
           const idToken = await nextUser.getIdToken();
           if (seq !== roleEvalSeqRef.current) return;
-          const synced = await syncServerSessionCookie(idToken);
+          const syncResult = await syncServerSessionCookie(idToken, {
+            verifyCookie: !sessionSyncedRef.current,
+          });
           if (seq !== roleEvalSeqRef.current) return;
-          setSessionSynced(synced);
-          if (synced) lastTokenSyncAtRef.current = Date.now();
+          if (syncResult === 'synced') {
+            updateSessionSynced(true);
+            lastTokenSyncAtRef.current = Date.now();
+          } else if (syncResult === 'cookie_blocked') {
+            updateSessionSynced(false);
+            lastTokenSyncAtRef.current = Date.now();
+          } else if (syncResult === 'unauthorized' || syncResult === 'forbidden') {
+            verifiedUidRef.current = null;
+            setAdminRole(null);
+            setIsAdminUser(false);
+            updateSessionSynced(false);
+            setSessionExpired(true);
+            setSessionExpiredReason(
+              'Your administrator session has expired. Please sign in again to continue editing.'
+            );
+          }
+          // On 'transient', preserve current active session state without forcing re-login.
           return;
         }
 
@@ -265,10 +413,17 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
             setSessionExpiredReason(null);
             const idToken = await nextUser.getIdToken();
             if (seq !== roleEvalSeqRef.current) return;
-            const synced = await syncServerSessionCookie(idToken);
+            const syncResult = await syncServerSessionCookie(idToken, { verifyCookie: true });
             if (seq !== roleEvalSeqRef.current) return;
-            setSessionSynced(synced);
-            if (synced) lastTokenSyncAtRef.current = Date.now();
+            if (syncResult === 'synced') {
+              updateSessionSynced(true);
+              lastTokenSyncAtRef.current = Date.now();
+            } else if (syncResult === 'cookie_blocked') {
+              updateSessionSynced(false);
+              lastTokenSyncAtRef.current = Date.now();
+            } else if (syncResult === 'unauthorized' || syncResult === 'forbidden') {
+              updateSessionSynced(false);
+            }
             return;
           }
           if (verifiedUidRef.current !== null) {
@@ -279,7 +434,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           preserveAccessErrorRef.current = 'Unauthorized access';
           setAdminRole('user');
           setIsAdminUser(false);
-          setSessionSynced(false);
+          updateSessionSynced(false);
           setAdminAccessError('Unauthorized access');
           await syncServerSessionCookie(null);
           await signOut(auth).catch(() => {});
@@ -308,10 +463,17 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           setSessionExpiredReason(null);
           const idToken = await nextUser.getIdToken();
           if (seq !== roleEvalSeqRef.current) return;
-          const synced = await syncServerSessionCookie(idToken);
+          const syncResult = await syncServerSessionCookie(idToken, { verifyCookie: true });
           if (seq !== roleEvalSeqRef.current) return;
-          setSessionSynced(synced);
-          if (synced) lastTokenSyncAtRef.current = Date.now();
+          if (syncResult === 'synced') {
+            updateSessionSynced(true);
+            lastTokenSyncAtRef.current = Date.now();
+          } else if (syncResult === 'cookie_blocked') {
+            updateSessionSynced(false);
+            lastTokenSyncAtRef.current = Date.now();
+          } else if (syncResult === 'unauthorized' || syncResult === 'forbidden') {
+            updateSessionSynced(false);
+          }
           return;
         }
 
@@ -319,18 +481,18 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         preserveAccessErrorRef.current = 'Unauthorized access';
         setAdminRole('user');
         setIsAdminUser(false);
-        setSessionSynced(false);
+        updateSessionSynced(false);
         setAdminAccessError('Unauthorized access');
         await syncServerSessionCookie(null);
         await signOut(auth).catch(() => {});
       } catch (err) {
         if (seq !== roleEvalSeqRef.current) return;
-        if (isSameVerifiedAdmin && isTransientNetworkError(err)) {
-          // Preserve active verified session across brief offline blips; Firestore rules still
-          // validate auth on every request once connectivity returns.
+        if (isSameVerifiedAdmin && !isDefinitiveAuthSessionError(err)) {
+          // Preserve active verified session across transient errors or non-auth failures;
+          // Firestore rules still validate auth on every request.
           return;
         }
-        if (verifiedUidRef.current !== null) {
+        if (verifiedUidRef.current !== null && isDefinitiveAuthSessionError(err)) {
           setSessionExpired(true);
           setSessionExpiredReason(
             'Your administrator session expired or could not be verified. Please sign in again to continue.'
@@ -339,7 +501,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         verifiedUidRef.current = null;
         setAdminRole(null);
         setIsAdminUser(false);
-        setSessionSynced(false);
+        updateSessionSynced(false);
         setAdminAccessError('Could not verify administrator permissions in Firestore.');
       } finally {
         if (seq === roleEvalSeqRef.current) {
@@ -348,7 +510,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    []
+    [updateSessionSynced]
   );
 
   useEffect(() => {
@@ -362,21 +524,40 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, [evaluateUserRole]);
 
+  const userUid = user?.uid ?? null;
+
   // Proactively refresh the Firebase ID token & server session cookie before the 1-hour expiry
   useEffect(() => {
-    if (!user || !isAdminUser || sessionExpired) return;
+    if (!userUid || !isAdminUser || sessionExpired) return;
 
     const refreshTokenSilently = async () => {
+      const current = auth.currentUser;
+      if (!current || current.uid !== userUid) return;
+      lastRefreshAttemptAtRef.current = Date.now();
       try {
-        const freshToken = await user.getIdToken(true);
-        const synced = await syncServerSessionCookie(freshToken);
-        setSessionSynced(synced);
-        if (synced) lastTokenSyncAtRef.current = Date.now();
-      } catch (err) {
-        if (isAuthOrSessionError(err)) {
+        const freshToken = await current.getIdToken(true);
+        const syncResult = await syncServerSessionCookie(freshToken, {
+          verifyCookie: !sessionSyncedRef.current,
+        });
+        if (syncResult === 'synced') {
+          updateSessionSynced(true);
+          lastTokenSyncAtRef.current = Date.now();
+        } else if (syncResult === 'cookie_blocked') {
+          updateSessionSynced(false);
+          lastTokenSyncAtRef.current = Date.now();
+        } else if (syncResult === 'unauthorized' || syncResult === 'forbidden') {
           verifiedUidRef.current = null;
           setIsAdminUser(false);
-          setSessionSynced(false);
+          updateSessionSynced(false);
+          notifySessionExpired(
+            'Your administrator session has expired. Please sign in again to continue editing.'
+          );
+        }
+      } catch (err) {
+        if (isDefinitiveAuthSessionError(err)) {
+          verifiedUidRef.current = null;
+          setIsAdminUser(false);
+          updateSessionSynced(false);
           notifySessionExpired(
             'Your administrator session has expired. Please sign in again to continue editing.'
           );
@@ -390,7 +571,9 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') return;
-      if (Date.now() - lastTokenSyncAtRef.current > VISIBILITY_REFRESH_STALE_MS) {
+      const now = Date.now();
+      if (now - lastRefreshAttemptAtRef.current < MIN_VISIBILITY_ATTEMPT_GAP_MS) return;
+      if (now - lastTokenSyncAtRef.current > VISIBILITY_REFRESH_STALE_MS) {
         void refreshTokenSilently();
       }
     };
@@ -400,7 +583,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [isAdminUser, notifySessionExpired, sessionExpired, user]);
+  }, [isAdminUser, notifySessionExpired, sessionExpired, updateSessionSynced, userUid]);
 
   const signInWithEmailPassword = useCallback(
     async (email: string, password: string) => {
@@ -423,12 +606,14 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     explicitSignOutRef.current = true;
     preserveAccessErrorRef.current = null;
     verifiedUidRef.current = null;
+    lastTokenSyncAtRef.current = 0;
+    lastRefreshAttemptAtRef.current = 0;
     setSessionExpired(false);
     setSessionExpiredReason(null);
-    setSessionSynced(false);
+    updateSessionSynced(false);
     await syncServerSessionCookie(null);
     await signOut(auth);
-  }, []);
+  }, [updateSessionSynced]);
 
   const sendVerificationEmail = useCallback(async () => {
     if (!auth.currentUser) {
@@ -460,29 +645,52 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     await updatePassword(auth.currentUser, newPassword);
   }, []);
 
+  const contextValue = useMemo<FirebaseContextValue>(
+    () => ({
+      user,
+      authReady,
+      isAdminUser,
+      adminRole,
+      adminCheckLoading,
+      adminAccessError,
+      sessionSynced,
+      sessionExpired,
+      sessionExpiredReason,
+      notifySessionExpired,
+      clearSessionExpired,
+      confirmSessionValidity,
+      signInWithEmailPassword,
+      signOutUser,
+      sendVerificationEmail,
+      reloadCurrentUser,
+      sendPasswordReset,
+      updateUserPassword,
+    }),
+    [
+      adminAccessError,
+      adminCheckLoading,
+      adminRole,
+      authReady,
+      clearSessionExpired,
+      confirmSessionValidity,
+      isAdminUser,
+      notifySessionExpired,
+      reloadCurrentUser,
+      sendPasswordReset,
+      sendVerificationEmail,
+      sessionExpired,
+      sessionExpiredReason,
+      sessionSynced,
+      signInWithEmailPassword,
+      signOutUser,
+      updateUserPassword,
+      user,
+    ]
+  );
+
   return (
     <FirebaseErrorBoundary>
-      <FirebaseContext.Provider
-        value={{
-          user,
-          authReady,
-          isAdminUser,
-          adminRole,
-          adminCheckLoading,
-          adminAccessError,
-          sessionSynced,
-          sessionExpired,
-          sessionExpiredReason,
-          notifySessionExpired,
-          clearSessionExpired,
-          signInWithEmailPassword,
-          signOutUser,
-          sendVerificationEmail,
-          reloadCurrentUser,
-          sendPasswordReset,
-          updateUserPassword,
-        }}
-      >
+      <FirebaseContext.Provider value={contextValue}>
         {children}
       </FirebaseContext.Provider>
     </FirebaseErrorBoundary>

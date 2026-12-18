@@ -61,6 +61,9 @@ export async function verifyFirebaseIdToken(
     });
 
     if (!lookupRes.ok) {
+      if (lookupRes.status === 429 || lookupRes.status >= 500) {
+        return { ok: false, reason: 'lookup_failed' };
+      }
       return { ok: false, reason: 'invalid_token' };
     }
 
@@ -106,6 +109,13 @@ export async function verifyFirebaseIdToken(
         return { ok: true, uid, email, role: 'admin' };
       }
       return { ok: false, reason: 'not_admin', email };
+    }
+
+    if (userDocRes.status === 429 || userDocRes.status >= 500) {
+      return { ok: false, reason: 'lookup_failed', email };
+    }
+    if (userDocRes.status === 401) {
+      return { ok: false, reason: 'invalid_token', email };
     }
 
     return { ok: false, reason: 'not_admin', email };

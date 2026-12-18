@@ -107,6 +107,9 @@ test('firestore.rules includes default-deny, email_verified check, users RBAC, P
   assert.ok(rules.includes('incoming().updatedAt == request.time'));
   assert.ok(rules.includes('incoming().lastSavedAt == request.time'));
   assert.ok(rules.includes('incoming().blogId == existing().blogId'));
+  assert.ok(rules.includes('data.version is number'));
+  assert.ok(rules.includes('data.clientUpdatedAt is number'));
+  assert.ok(rules.includes('existing().version is number'));
   assert.ok(
     rules.includes('exists(/databases/$(database)/documents/posts/$(incoming().blogId))'),
     'postDrafts create must verify parent post exists when blogId is non-null'

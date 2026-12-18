@@ -26,13 +26,27 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function getFirestoreErrorCode(error: unknown): string {
+  if (!error || typeof error !== 'object') return '';
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string' && code.trim()) return code.trim().toLowerCase();
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause && typeof cause === 'object' && 'code' in cause) {
+    const causeCode = (cause as { code?: unknown }).code;
+    if (typeof causeCode === 'string' && causeCode.trim()) return causeCode.trim().toLowerCase();
+  }
+  return '';
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
+  const existing = parseFirestoreErrorInfo(error);
+  const rawCode = getFirestoreErrorCode(error);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: existing ? existing.error : error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -45,11 +59,26 @@ export function handleFirestoreError(
           email: provider.email,
         })) || [],
     },
-    operationType,
-    path,
+    operationType: existing ? existing.operationType : operationType,
+    path: existing?.path ?? path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const wrapped = new Error(JSON.stringify(errInfo));
+  if (rawCode) {
+    Object.defineProperty(wrapped, 'code', {
+      value: rawCode,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+  if (error instanceof Error) {
+    Object.defineProperty(wrapped, 'cause', {
+      value: error,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+  throw wrapped;
 }
 
 export function parseFirestoreErrorInfo(error: unknown): FirestoreErrorInfo | null {

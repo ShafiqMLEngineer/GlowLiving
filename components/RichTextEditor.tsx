@@ -166,6 +166,44 @@ export default function RichTextEditor({
   const sourceToggleScrollRef = useRef<{ top: number; left: number } | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onEditorBlurRef = useRef(onEditorBlur);
+  onEditorBlurRef.current = onEditorBlur;
+  const blurTimerRef = useRef<number | null>(null);
+  const lastInternalPointerDownRef = useRef<number>(0);
+
+  const cancelScheduledBlur = useCallback(() => {
+    if (blurTimerRef.current !== null) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleEditorBlur = useCallback(
+    (relatedTarget: EventTarget | null) => {
+      if (relatedTarget instanceof Node && wrapperRef.current?.contains(relatedTarget)) {
+        cancelScheduledBlur();
+        return;
+      }
+      cancelScheduledBlur();
+      blurTimerRef.current = window.setTimeout(() => {
+        blurTimerRef.current = null;
+        const wrapper = wrapperRef.current;
+        if (!wrapper || !wrapper.isConnected) return;
+        const active = document.activeElement;
+        if (active instanceof Node && wrapper.contains(active)) return;
+        if (
+          (active === null || active === document.body || active === document.documentElement) &&
+          Date.now() - lastInternalPointerDownRef.current < 300
+        ) {
+          return;
+        }
+        onEditorBlurRef.current?.();
+      }, 120);
+    },
+    [cancelScheduledBlur]
+  );
+
+  useEffect(() => cancelScheduledBlur, [cancelScheduledBlur]);
 
   const [sourceMode, setSourceMode] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -1438,6 +1476,10 @@ export default function RichTextEditor({
     <div
       ref={wrapperRef}
       data-testid="rich-text-editor"
+      onPointerDownCapture={() => {
+        lastInternalPointerDownRef.current = Date.now();
+      }}
+      onFocusCapture={cancelScheduledBlur}
       className="flex flex-col border border-[#2B2B2B]/15 rounded-xl bg-white w-full min-w-0 max-w-full relative"
     >
       {/* Sticky Responsive Toolbar */}
@@ -2056,12 +2098,7 @@ export default function RichTextEditor({
           value={value}
           onChange={(e) => emitChange(e.target.value)}
           onBlur={(e) => {
-            if (
-              onEditorBlur &&
-              !(e.relatedTarget instanceof Node && wrapperRef.current?.contains(e.relatedTarget))
-            ) {
-              onEditorBlur();
-            }
+            scheduleEditorBlur(e.relatedTarget);
           }}
           className={`w-full min-w-0 p-4 font-mono text-xs outline-none bg-white overflow-y-auto resize-none ${
             expanded ? 'h-[76vh] max-h-[82vh]' : 'h-[clamp(340px,54vh,640px)] max-h-[72vh]'
@@ -2113,15 +2150,7 @@ export default function RichTextEditor({
               onMouseUp={() => saveSelection(false)}
               onBlur={(e) => {
                 saveSelection(true);
-                if (
-                  onEditorBlur &&
-                  !(
-                    e.relatedTarget instanceof Node &&
-                    wrapperRef.current?.contains(e.relatedTarget)
-                  )
-                ) {
-                  onEditorBlur();
-                }
+                scheduleEditorBlur(e.relatedTarget);
               }}
               className={`w-full min-w-0 max-w-none min-h-[320px] p-4 sm:p-5 pb-10 outline-none bb-prose bb-editor-content text-sm transition-colors ${
                 isDraggingImage ? 'bg-[#FFF0F5]/70 ring-2 ring-inset ring-[#8A9A8B]' : ''
