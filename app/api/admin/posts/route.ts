@@ -2,6 +2,7 @@ import { revalidatePath } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthenticatedRequest, verifyOrigin } from '@/lib/auth';
 import { readDb, slugify, writeDb } from '@/lib/db';
+import { normalizeAffiliateProducts } from '@/lib/affiliateProducts';
 import { normalizeTextAlignment } from '@/lib/editorUtils';
 import { sanitizeEditorialHtml } from '@/lib/sanitize';
 import { PostItem, PostStatus } from '@/types/blog';
@@ -141,6 +142,12 @@ export async function POST(req: NextRequest) {
       else delete updated.textAlignOverride;
       if (tocEnabled === true) updated.tocEnabled = true;
       else delete updated.tocEnabled;
+      const affiliateProducts =
+        'affiliateProducts' in body
+          ? normalizeAffiliateProducts(body.affiliateProducts)
+          : normalizeAffiliateProducts(existing.affiliateProducts);
+      if (affiliateProducts.length > 0) updated.affiliateProducts = affiliateProducts;
+      else delete updated.affiliateProducts;
 
       db.posts[idx] = updated;
       await writeDb(db);
@@ -182,6 +189,10 @@ export async function POST(req: NextRequest) {
     if (body.textAlignHeadings === false) created.textAlignHeadings = false;
     if (body.textAlignOverride === true) created.textAlignOverride = true;
     if (body.tocEnabled === true) created.tocEnabled = true;
+    const createdAffiliateProducts = normalizeAffiliateProducts(body.affiliateProducts);
+    if (createdAffiliateProducts.length > 0) {
+      created.affiliateProducts = createdAffiliateProducts;
+    }
 
     db.posts = [created, ...db.posts];
     await writeDb(db);

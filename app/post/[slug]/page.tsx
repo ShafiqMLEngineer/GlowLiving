@@ -5,6 +5,7 @@ import type { Metadata } from 'next';
 import AdSlot from '@/components/AdSlot';
 import EditorialAdBody from '@/components/EditorialAdBody';
 import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
+import AffiliateProductShowcase from '@/components/AffiliateProductShowcase';
 import Sidebar from '@/components/Sidebar';
 import PostInteractionBar from '@/components/PostInteractionBar';
 import PostComments from '@/components/PostComments';
@@ -19,6 +20,7 @@ import {
 import { getOptimizedCloudinaryUrl } from '@/lib/cloudinaryUrl';
 import { fetchPostCommentsRest } from '@/lib/firestoreRest';
 import { resolveArticleToc } from '@/lib/sanitize';
+import { normalizeAffiliateProducts } from '@/lib/affiliateProducts';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,6 +73,7 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
   const categories = await getCategoryCounts(db);
   const tocEnabled = post.tocEnabled === true;
   const { headings, html: sanitizedArticleHtml } = resolveArticleToc(post.content, tocEnabled);
+  const featuredProducts = normalizeAffiliateProducts(post.affiliateProducts);
 
   const sameCat = publishedPosts.filter(
     (p) => p.id !== post.id && p.categorySlug === post.categorySlug
@@ -259,6 +262,15 @@ export default async function SinglePostPage({ params, searchParams }: PostPageP
               }}
             />
           </ArticleLightboxRegion>
+
+          {/* Auto-Extracted Affiliate Product Showcase */}
+          <AffiliateProductShowcase
+            products={featuredProducts}
+            blushBg={db.settings.blushBg}
+            surfaceWhite={db.settings.surfaceWhite}
+            charcoalInk={db.settings.charcoalInk}
+            sageAccent={db.settings.sageAccent}
+          />
 
           {/* Tags */}
           {post.tags && post.tags.length > 0 && (

@@ -140,6 +140,15 @@ export interface PostComment {
 export type PostStatus = 'published' | 'draft';
 export type TextAlignment = 'left' | 'center' | 'right' | 'justify';
 
+export interface AffiliateProductItem {
+  id: string;
+  url: string;
+  title?: string;
+  imageUrl?: string;
+  asin?: string;
+  marketplace?: string;
+}
+
 export interface PostItem {
   id: string;
   slug: string;
@@ -166,6 +175,7 @@ export interface PostItem {
   textAlignHeadings?: boolean;
   textAlignOverride?: boolean;
   tocEnabled?: boolean;
+  affiliateProducts?: AffiliateProductItem[];
 }
 
 export type PostDraftStatus = 'editing' | 'pending_publish';
@@ -211,6 +221,7 @@ export interface PostDraft {
   textAlignHeadings?: boolean;
   textAlignOverride?: boolean;
   tocEnabled?: boolean;
+  affiliateProducts?: AffiliateProductItem[];
   basePostUpdatedAt?: string;
 }
 

@@ -34,6 +34,7 @@ import {
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
 import DraftStatusBadge from '@/components/admin/DraftStatusBadge';
 import TocToggleControl from '@/components/admin/TocToggleControl';
+import AffiliateLinksEditor from '@/components/admin/AffiliateLinksEditor';
 import { useFirebase } from '@/lib/firebaseProvider';
 import { ResponsiveTextAlignment } from '@/lib/editorUtils';
 import {
@@ -1300,6 +1301,7 @@ export default function AdminDashboardClient({
       tags: parsedTags,
       status: overrideStatus || editingPost.status || 'published',
       tocEnabled: editingPost.tocEnabled === true,
+      affiliateProducts: editingPost.affiliateProducts || [],
     };
 
     if (savePostLockRef.current) return;
@@ -1964,6 +1966,21 @@ export default function AdminDashboardClient({
     setPostDirty(true);
     setEditingPost((prev) => (prev ? { ...prev, tocEnabled: enabled } : prev));
   }, []);
+
+  const handlePostAffiliateProductsChange = useCallback(
+    (nextProducts: NonNullable<PostItem['affiliateProducts']>) => {
+      setPostDirty(true);
+      setEditingPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              affiliateProducts: nextProducts.length > 0 ? nextProducts : undefined,
+            }
+          : prev
+      );
+    },
+    []
+  );
 
   const handlePostAlignmentChange = useCallback((next: ResponsiveTextAlignment) => {
     setPostDirty(true);
@@ -3016,6 +3033,11 @@ export default function AdminDashboardClient({
                           tocEnabled={editingPost.tocEnabled === true}
                         />
                       </div>
+
+                      <AffiliateLinksEditor
+                        products={editingPost.affiliateProducts || []}
+                        onChange={handlePostAffiliateProductsChange}
+                      />
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>

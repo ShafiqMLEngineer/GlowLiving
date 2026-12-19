@@ -133,6 +133,31 @@ service cloud.firestore {
         && isOptString(data, 'imageUrl', 2000);
     }
 
+    function isValidAffiliateProducts(data) {
+      return !('affiliateProducts' in data) || (
+        data.affiliateProducts is list
+        && data.affiliateProducts.size() <= 30
+        && (
+          data.affiliateProducts.size() == 0
+          || (
+            data.affiliateProducts[0] is map
+            && data.affiliateProducts[0].keys().hasAll(['id', 'url'])
+            && data.affiliateProducts[0].keys().hasOnly(['id', 'url', 'title', 'imageUrl', 'asin', 'marketplace'])
+            && data.affiliateProducts[0].id is string
+            && data.affiliateProducts[0].id.size() >= 1
+            && data.affiliateProducts[0].id.size() <= 80
+            && data.affiliateProducts[0].url is string
+            && data.affiliateProducts[0].url.size() >= 8
+            && data.affiliateProducts[0].url.size() <= 2000
+            && isOptString(data.affiliateProducts[0], 'title', 240)
+            && isOptString(data.affiliateProducts[0], 'imageUrl', 2000)
+            && isOptString(data.affiliateProducts[0], 'asin', 20)
+            && isOptString(data.affiliateProducts[0], 'marketplace', 64)
+          )
+        )
+      );
+    }
+
     function isValidPost(data, postId) {
       return data.keys().hasAll(['id', 'slug', 'title', 'category', 'categorySlug', 'status', 'content'])
         && data.keys().hasOnly([
@@ -140,7 +165,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
           'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription',
           'comments', 'adsEnabled', 'textAlignDesktop', 'textAlignMobile',
-          'textAlignHeadings', 'textAlignOverride', 'tocEnabled'
+          'textAlignHeadings', 'textAlignOverride', 'tocEnabled', 'affiliateProducts'
         ])
         && data.id == postId
         && isValidId(data.id)
@@ -168,7 +193,8 @@ service cloud.firestore {
         && (!('textAlignMobile' in data) || data.textAlignMobile in ['left', 'center', 'right', 'justify'])
         && (!('textAlignHeadings' in data) || data.textAlignHeadings is bool)
         && (!('textAlignOverride' in data) || data.textAlignOverride is bool)
-        && (!('tocEnabled' in data) || data.tocEnabled is bool);
+        && (!('tocEnabled' in data) || data.tocEnabled is bool)
+        && isValidAffiliateProducts(data);
     }
 
     function isValidPostDraft(data, draftId) {
@@ -186,7 +212,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
           'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled',
           'textAlignDesktop', 'textAlignMobile', 'textAlignHeadings',
-          'textAlignOverride', 'tocEnabled', 'basePostUpdatedAt'
+          'textAlignOverride', 'tocEnabled', 'affiliateProducts', 'basePostUpdatedAt'
         ])
         && data.id == draftId
         && isValidId(data.id)
@@ -228,6 +254,7 @@ service cloud.firestore {
         && (!('textAlignHeadings' in data) || data.textAlignHeadings is bool)
         && (!('textAlignOverride' in data) || data.textAlignOverride is bool)
         && (!('tocEnabled' in data) || data.tocEnabled is bool)
+        && isValidAffiliateProducts(data)
         && isOptString(data, 'basePostUpdatedAt', 40);
     }
 
@@ -386,7 +413,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'updatedAt',
           'readTime', 'featuredInSlider', 'trending', 'seoTitle', 'seoDescription',
           'comments', 'adsEnabled', 'textAlignDesktop', 'textAlignMobile',
-          'textAlignHeadings', 'textAlignOverride', 'tocEnabled'
+          'textAlignHeadings', 'textAlignOverride', 'tocEnabled', 'affiliateProducts'
         ]);
       allow delete: if isAdmin() && isValidId(postId);
 
@@ -436,7 +463,7 @@ service cloud.firestore {
           'excerpt', 'content', 'imageUrl', 'author', 'publishedAt', 'readTime',
           'featuredInSlider', 'trending', 'seoTitle', 'seoDescription', 'adsEnabled',
           'textAlignDesktop', 'textAlignMobile', 'textAlignHeadings',
-          'textAlignOverride', 'tocEnabled', 'basePostUpdatedAt', 'ownerEmail'
+          'textAlignOverride', 'tocEnabled', 'affiliateProducts', 'basePostUpdatedAt', 'ownerEmail'
         ])
         && isAdmin();
       allow delete: if isSignedIn()

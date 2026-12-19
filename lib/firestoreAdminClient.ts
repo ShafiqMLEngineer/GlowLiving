@@ -27,6 +27,7 @@ import {
   isTransientNetworkError,
   PostDraftSnapshot,
 } from '@/lib/draftAutosave';
+import { normalizeAffiliateProducts } from '@/lib/affiliateProducts';
 import { normalizeTextAlignment } from '@/lib/editorUtils';
 import { auth, db as firestoreDb } from '@/lib/firebase';
 import { getFirestoreErrorCode, handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
@@ -359,6 +360,8 @@ function cleanPostForFirestore(post: PostItem): Record<string, unknown> {
   if (post.textAlignHeadings === false) payload.textAlignHeadings = false;
   if (post.textAlignOverride === true) payload.textAlignOverride = true;
   if (post.tocEnabled === true) payload.tocEnabled = true;
+  const affiliateProducts = normalizeAffiliateProducts(post.affiliateProducts);
+  if (affiliateProducts.length > 0) payload.affiliateProducts = affiliateProducts;
   return payload;
 }
 
@@ -835,6 +838,10 @@ function mapDocToPostDraft(id: string, data: Record<string, unknown>): PostDraft
     ...(data.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(data.textAlignOverride === true ? { textAlignOverride: true } : {}),
     ...(data.tocEnabled === true ? { tocEnabled: true } : {}),
+    ...(() => {
+      const affiliateProducts = normalizeAffiliateProducts(data.affiliateProducts);
+      return affiliateProducts.length > 0 ? { affiliateProducts } : {};
+    })(),
     ...(typeof data.basePostUpdatedAt === 'string' && data.basePostUpdatedAt
       ? { basePostUpdatedAt: data.basePostUpdatedAt }
       : {}),
@@ -938,6 +945,10 @@ export async function savePostDraftToFirestore(params: {
           ...(snapInput.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
           ...(snapInput.textAlignOverride === true ? { textAlignOverride: true } : {}),
           ...(snapInput.tocEnabled === true ? { tocEnabled: true } : {}),
+          ...(() => {
+            const affiliateProducts = normalizeAffiliateProducts(snapInput.affiliateProducts);
+            return affiliateProducts.length > 0 ? { affiliateProducts } : {};
+          })(),
           ...(basePostUpdatedAt ? { basePostUpdatedAt } : {}),
         };
 
@@ -980,6 +991,7 @@ export async function savePostDraftToFirestore(params: {
               'textAlignHeadings',
               'textAlignOverride',
               'tocEnabled',
+              'affiliateProducts',
               'basePostUpdatedAt',
             ] as const;
             for (const key of optionalKeys) {
@@ -1237,6 +1249,10 @@ export async function savePostToFirestore(
       : existing?.tocEnabled === true
         ? true
         : undefined;
+  const affiliateProducts =
+    'affiliateProducts' in draft
+      ? normalizeAffiliateProducts(draft.affiliateProducts)
+      : normalizeAffiliateProducts(existing?.affiliateProducts);
 
   const savedPost: PostItem = {
     id: validated.id,
@@ -1268,6 +1284,7 @@ export async function savePostToFirestore(
     ...(textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(textAlignOverride === true ? { textAlignOverride: true } : {}),
     ...(tocEnabled === true ? { tocEnabled: true } : {}),
+    ...(affiliateProducts.length > 0 ? { affiliateProducts } : {}),
   };
 
   const firestorePayload = cleanPostForFirestore(savedPost);

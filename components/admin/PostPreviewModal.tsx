@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { Monitor, Smartphone, X } from 'lucide-react';
 import ArticleLightboxRegion from '@/components/ArticleLightboxRegion';
+import AffiliateProductShowcase from '@/components/AffiliateProductShowcase';
 import { AlignmentPreviewMode, getResponsiveAlignmentAttrs } from '@/lib/editorUtils';
 import { resolveArticleToc } from '@/lib/sanitize';
+import { normalizeAffiliateProducts } from '@/lib/affiliateProducts';
 import { PostItem, SiteSettings } from '@/types/blog';
 
 interface PostPreviewModalProps {
@@ -51,6 +53,7 @@ export default function PostPreviewModal({
     post.content || '<p>No content written yet.</p>',
     tocEnabled
   );
+  const featuredProducts = normalizeAffiliateProducts(post.affiliateProducts);
   const tags = Array.isArray(post.tags) ? post.tags : [];
   const alignmentAttrs = getResponsiveAlignmentAttrs(
     {
@@ -205,6 +208,15 @@ export default function PostPreviewModal({
                 dangerouslySetInnerHTML={{ __html: html }}
               />
             </ArticleLightboxRegion>
+
+            <AffiliateProductShowcase
+              products={featuredProducts}
+              blushBg={settings.blushBg}
+              surfaceWhite={settings.surfaceWhite}
+              charcoalInk={settings.charcoalInk}
+              sageAccent={settings.sageAccent}
+              forceMobileLayout={isMobilePreview}
+            />
 
             {tags.length > 0 && (
               <div className="mt-6 pt-4 border-t border-[#2B2B2B]/10 text-xs text-[#6B6266]">

@@ -74,7 +74,8 @@
         "textAlignMobile": { "type": "string", "enum": ["left", "center", "right", "justify"] },
         "textAlignHeadings": { "type": "boolean" },
         "textAlignOverride": { "type": "boolean" },
-        "tocEnabled": { "type": "boolean" }
+        "tocEnabled": { "type": "boolean" },
+        "affiliateProducts": { "type": "array", "items": { "type": "object" }, "description": "Optional list (max 30) of affiliate product references embedded inside the blog post." }
       },
       "required": ["id", "slug", "title", "category", "categorySlug", "status", "content"]
     },
@@ -115,6 +116,7 @@
         "textAlignHeadings": { "type": "boolean" },
         "textAlignOverride": { "type": "boolean" },
         "tocEnabled": { "type": "boolean" },
+        "affiliateProducts": { "type": "array", "items": { "type": "object" }, "description": "Optional list (max 30) of affiliate product references autosaved with the draft." },
         "basePostUpdatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": [

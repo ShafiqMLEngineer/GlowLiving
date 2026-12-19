@@ -1,6 +1,8 @@
+import { normalizeAffiliateProducts } from '@/lib/affiliateProducts';
 import { normalizeTextAlignment } from '@/lib/editorUtils';
 import { isValidFirestoreId, normalizeTagList } from '@/lib/validation';
 import type {
+  AffiliateProductItem,
   DraftSaveStatus,
   PostDraft,
   PostItem,
@@ -51,6 +53,7 @@ export interface PostDraftSnapshot {
   textAlignHeadings?: boolean;
   textAlignOverride?: boolean;
   tocEnabled?: boolean;
+  affiliateProducts?: AffiliateProductItem[];
   basePostUpdatedAt?: string;
 }
 
@@ -188,6 +191,7 @@ export function extractDraftSnapshot(
   const textAlignHeadings = post.textAlignHeadings === false ? false : undefined;
   const textAlignOverride = post.textAlignOverride === true ? true : undefined;
   const tocEnabled = post.tocEnabled === true ? true : undefined;
+  const affiliateProducts = normalizeAffiliateProducts(post.affiliateProducts);
   const baseUpdated = (basePostUpdatedAt ?? post.updatedAt ?? '').trim();
 
   return {
@@ -214,6 +218,7 @@ export function extractDraftSnapshot(
     ...(textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(textAlignOverride === true ? { textAlignOverride: true } : {}),
     ...(tocEnabled === true ? { tocEnabled: true } : {}),
+    ...(affiliateProducts.length > 0 ? { affiliateProducts } : {}),
     ...(baseUpdated ? { basePostUpdatedAt: baseUpdated } : {}),
   };
 }
@@ -222,6 +227,7 @@ export function postDraftToSnapshot(draft: PostDraft): PostDraftSnapshot {
   const tags = normalizeTagList(draft.tags);
   const textAlignDesktop = normalizeTextAlignment(draft.textAlignDesktop);
   const textAlignMobile = normalizeTextAlignment(draft.textAlignMobile);
+  const affiliateProducts = normalizeAffiliateProducts(draft.affiliateProducts);
   return {
     title: draft.title || '',
     slug: draft.slug || '',
@@ -246,6 +252,7 @@ export function postDraftToSnapshot(draft: PostDraft): PostDraftSnapshot {
     ...(draft.textAlignHeadings === false ? { textAlignHeadings: false } : {}),
     ...(draft.textAlignOverride === true ? { textAlignOverride: true } : {}),
     ...(draft.tocEnabled === true ? { tocEnabled: true } : {}),
+    ...(affiliateProducts.length > 0 ? { affiliateProducts } : {}),
     ...(draft.basePostUpdatedAt ? { basePostUpdatedAt: draft.basePostUpdatedAt } : {}),
   };
 }
@@ -284,6 +291,9 @@ export function applyDraftSnapshotToPost(
   else delete next.textAlignOverride;
   if (snapshot.tocEnabled === true) next.tocEnabled = true;
   else delete next.tocEnabled;
+  const affiliateProducts = normalizeAffiliateProducts(snapshot.affiliateProducts);
+  if (affiliateProducts.length > 0) next.affiliateProducts = affiliateProducts;
+  else delete next.affiliateProducts;
 
   return {
     post: next,
@@ -315,6 +325,7 @@ export function computeDraftFingerprint(snapshot: PostDraftSnapshot): string {
     textAlignHeadings: snapshot.textAlignHeadings === false ? false : true,
     textAlignOverride: snapshot.textAlignOverride === true,
     tocEnabled: snapshot.tocEnabled === true,
+    affiliateProducts: normalizeAffiliateProducts(snapshot.affiliateProducts),
   });
 }
 
