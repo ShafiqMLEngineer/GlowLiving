@@ -29,6 +29,7 @@ import {
   Minus,
   MonitorSmartphone,
   Omega,
+  Palette,
   Redo2,
   RemoveFormatting,
   Strikethrough,
@@ -40,10 +41,13 @@ import {
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import {
   AlignmentPreviewMode,
+  AllLinksColorValue,
+  applyLinkColorToHtml,
   areEditorFormatsEqual,
   BlockStyleTag,
   clampFontSizePx,
   countInlineTextAlignments,
+  countLinksInHtml,
   countWordsAndChars,
   FONT_FAMILY_OPTIONS,
   FONT_SIZE_PRESETS,
@@ -53,6 +57,7 @@ import {
   ImageAlignment,
   MAX_FONT_SIZE_PX,
   MIN_FONT_SIZE_PX,
+  normalizeAllLinksColor,
   reconcileEditorHtmlSync,
   ResponsiveTextAlignment,
   shouldIgnoreBlurSelection,
@@ -60,6 +65,7 @@ import {
 } from '@/lib/editorUtils';
 import { isExternalHref, isSafeUrl } from '@/lib/sanitize';
 import {
+  AllLinksColorPopover,
   ColorPickerPopover,
   LinkBar,
   ResponsiveAlignmentBar,
@@ -88,7 +94,13 @@ interface RichTextEditorProps {
   tocEnabled?: boolean;
 }
 
-type OpenPopover = 'textColor' | 'highlightColor' | 'table' | 'specialChars' | null;
+type OpenPopover =
+  | 'textColor'
+  | 'highlightColor'
+  | 'linksColor'
+  | 'table'
+  | 'specialChars'
+  | null;
 
 interface ActiveFormats {
   block: BlockStyleTag;
@@ -217,6 +229,7 @@ export default function RichTextEditor({
   const [fontSizeInput, setFontSizeInput] = useState('16');
   const [currentTextColor, setCurrentTextColor] = useState('#2B2B2B');
   const [currentHighlightColor, setCurrentHighlightColor] = useState('#FFF3B0');
+  const [currentAllLinksColor, setCurrentAllLinksColor] = useState<AllLinksColorValue>('reset');
 
   // Link bar state
   const [linkOpen, setLinkOpen] = useState(false);
@@ -273,6 +286,8 @@ export default function RichTextEditor({
     const matches = (value || '').match(/<h2\b[^>]*>[\s\S]*?<\/h2>/gi);
     return matches ? matches.length : 0;
   }, [value]);
+
+  const linkCount = useMemo(() => countLinksInHtml(value || ''), [value]);
 
   const cancelPendingScrollRestore = useCallback(() => {
     if (scrollRafRef.current !== null && typeof window !== 'undefined') {
@@ -1058,6 +1073,52 @@ export default function RichTextEditor({
       activeAnchorRef.current = null;
       setLinkOpen(false);
       refreshActiveFormats();
+    });
+  };
+
+  const handleApplyAllLinksColor = (choice: AllLinksColorValue) => {
+    const normalized = normalizeAllLinksColor(choice);
+    const nextState: AllLinksColorValue =
+      normalized.mode === 'reset'
+        ? 'reset'
+        : normalized.mode === 'inherit'
+          ? 'inherit'
+          : normalized.cssColor || 'reset';
+    setCurrentAllLinksColor(nextState);
+
+    if (sourceMode) {
+      const { html: nextHtml, updatedCount } = applyLinkColorToHtml(value || '', choice);
+      if (updatedCount > 0) emitChange(nextHtml);
+      return;
+    }
+
+    if (!editorRef.current) return;
+    preserveScrollPosition(() => {
+      if (!editorRef.current) return;
+      const anchors = editorRef.current.querySelectorAll<HTMLAnchorElement>('a');
+      if (anchors.length === 0) return;
+
+      anchors.forEach((anchor) => {
+        if (normalized.cssColor) {
+          anchor.style.setProperty('color', normalized.cssColor);
+        } else {
+          anchor.style.removeProperty('color');
+          if (!anchor.getAttribute('style')?.trim()) {
+            anchor.removeAttribute('style');
+          }
+        }
+        anchor.querySelectorAll<HTMLElement>('*').forEach((child) => {
+          child.style.removeProperty('color');
+          if (child.tagName === 'FONT') {
+            child.removeAttribute('color');
+          }
+          if (!child.getAttribute('style')?.trim() && child.hasAttribute('style')) {
+            child.removeAttribute('style');
+          }
+        });
+      });
+
+      emitChange(editorRef.current.innerHTML);
     });
   };
 
@@ -1911,6 +1972,50 @@ export default function RichTextEditor({
             <Unlink className="w-3.5 h-3.5" />
           </button>
         )}
+
+        <div className="relative">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              saveSelection();
+            }}
+            onClick={() => setOpenPopover((p) => (p === 'linksColor' ? null : 'linksColor'))}
+            aria-label="All links color"
+            aria-expanded={openPopover === 'linksColor'}
+            title="Set Color for All Links in Post"
+            className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors flex flex-col items-center justify-center ${
+              openPopover === 'linksColor'
+                ? 'bg-[#2B2B2B] text-white'
+                : 'text-[#2B2B2B] hover:bg-white'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1">
+              <Palette className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Links Color</span>
+            </span>
+            <span
+              className="block w-full h-0.5 rounded-full mt-0.5 border border-[#2B2B2B]/15"
+              style={{
+                backgroundColor:
+                  currentAllLinksColor === 'reset'
+                    ? '#5E6E5F'
+                    : currentAllLinksColor === 'inherit'
+                      ? '#2B2B2B'
+                      : currentAllLinksColor,
+              }}
+              aria-hidden="true"
+            />
+          </button>
+          {openPopover === 'linksColor' && (
+            <AllLinksColorPopover
+              linkCount={linkCount}
+              currentColor={currentAllLinksColor}
+              onApply={handleApplyAllLinksColor}
+              onClose={() => setOpenPopover(null)}
+            />
+          )}
+        </div>
 
         <button
           type="button"

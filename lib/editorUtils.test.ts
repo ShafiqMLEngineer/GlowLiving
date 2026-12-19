@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  applyLinkColorToHtml,
   areEditorFormatsEqual,
   buildFigureStyle,
   buildResponsiveImageStyle,
@@ -8,6 +9,7 @@ import {
   clampImageDimension,
   computeResizedDimensions,
   countInlineTextAlignments,
+  countLinksInHtml,
   countWordsAndChars,
   getResponsiveAlignmentAttrs,
   hasCustomResponsiveAlignment,
@@ -273,4 +275,40 @@ test('areEditorFormatsEqual performs shallow comparison without false positives'
   assert.equal(areEditorFormatsEqual(base, { block: 'p', bold: true, italic: false }), true);
   assert.equal(areEditorFormatsEqual(base, { block: 'h2', bold: true, italic: false }), false);
   assert.equal(areEditorFormatsEqual(base, { block: 'p', bold: false, italic: false }), false);
+});
+
+test('countLinksInHtml and applyLinkColorToHtml recolor all links including nested spans while preserving non-color styles', () => {
+  const sample =
+    '<p style="color: #333;">Read <a href="https://a.example" style="font-weight: 600; color: #999;"><span style="color: #222; font-size: 16px;">Link One</span></a> ' +
+    'and <a href="/b"><font color="red">Link Two</font></a> plus plain text.</p>';
+
+  assert.equal(countLinksInHtml(''), 0);
+  assert.equal(countLinksInHtml('<p>No links</p>'), 0);
+  assert.equal(countLinksInHtml(sample), 2);
+
+  // Blue (also handles nested span color & font color attr)
+  const blue = applyLinkColorToHtml(sample, '#1d4ed8');
+  assert.equal(blue.updatedCount, 2);
+  assert.match(blue.html, /style="font-weight: 600; color: #1D4ED8"/);
+  assert.match(blue.html, /<span style="font-size: 16px">Link One<\/span>/);
+  assert.match(blue.html, /<a href="\/b" style="color: #1D4ED8"><font>Link Two<\/font><\/a>/);
+  assert.match(blue.html, /<p style="color: #333;">/);
+
+  // Same as surrounding text (inherit)
+  const same = applyLinkColorToHtml(blue.html, 'inherit');
+  assert.equal(same.updatedCount, 2);
+  assert.match(same.html, /style="font-weight: 600; color: inherit"/);
+  assert.match(same.html, /<a href="\/b" style="color: inherit">/);
+
+  // Reset removes inline link color while keeping font-weight
+  const reset = applyLinkColorToHtml(same.html, 'reset');
+  assert.equal(reset.updatedCount, 2);
+  assert.match(reset.html, /<a href="https:\/\/a\.example" style="font-weight: 600">/);
+  assert.match(reset.html, /<a href="\/b">/);
+  assert.doesNotMatch(reset.html, /<a[^>]*color:/);
+
+  // Safe no-op when there are no links
+  const none = applyLinkColorToHtml('<p>Only text</p>', '#15803D');
+  assert.equal(none.updatedCount, 0);
+  assert.equal(none.html, '<p>Only text</p>');
 });

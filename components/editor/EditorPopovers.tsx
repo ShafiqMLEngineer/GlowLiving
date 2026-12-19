@@ -15,7 +15,10 @@ import {
 } from 'lucide-react';
 import {
   AlignmentPreviewMode,
+  AllLinksColorValue,
   hasCustomResponsiveAlignment,
+  LINK_COLOR_PRESETS,
+  LINK_COLOR_QUICK_OPTIONS,
   normalizeHexColor,
   ResponsiveTextAlignment,
   SPECIAL_CHARACTERS,
@@ -159,6 +162,201 @@ export function ColorPickerPopover({
         className="w-full py-1 rounded border border-[#2B2B2B]/15 text-[11px] text-[#2B2B2B] hover:bg-[#FFF0F5] cursor-pointer"
       >
         {clearLabel}
+      </button>
+    </div>
+  );
+}
+
+interface AllLinksColorPopoverProps {
+  linkCount: number;
+  currentColor: AllLinksColorValue;
+  onApply: (color: AllLinksColorValue) => void;
+  onClose: () => void;
+}
+
+export function AllLinksColorPopover({
+  linkCount,
+  currentColor,
+  onApply,
+  onClose,
+}: AllLinksColorPopoverProps) {
+  const initialHex = normalizeHexColor(currentColor) || '#1D4ED8';
+  const [hexInput, setHexInput] = useState(initialHex);
+  const [pickerValue, setPickerValue] = useState(initialHex);
+  const [error, setError] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    const normalized = normalizeHexColor(currentColor);
+    if (normalized) {
+      setHexInput(normalized);
+      setPickerValue(normalized);
+    }
+  }, [currentColor]);
+
+  const applyChoice = (choice: AllLinksColorValue, label: string) => {
+    onApply(choice);
+    setError(null);
+    if (linkCount > 0) {
+      setStatusNote(`Applied ${label} to ${linkCount} ${linkCount === 1 ? 'link' : 'links'}`);
+    } else {
+      setStatusNote('No links found in this post yet');
+    }
+  };
+
+  const handleApplyHex = () => {
+    const normalized = normalizeHexColor(hexInput);
+    if (!normalized) {
+      setError('Enter a valid HEX code (e.g. #1D4ED8)');
+      return;
+    }
+    setPickerValue(normalized);
+    setHexInput(normalized);
+    applyChoice(normalized, normalized);
+  };
+
+  const isSelected = (val: AllLinksColorValue) => {
+    const normA = normalizeHexColor(currentColor);
+    const normB = normalizeHexColor(val);
+    if (normA && normB) return normA === normB;
+    return currentColor === val;
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-label="All Links Color"
+      onMouseDown={(e) => e.stopPropagation()}
+      className="fixed sm:absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 top-28 sm:top-full sm:mt-1.5 z-40 w-[min(17.5rem,calc(100vw-2rem))] rounded-xl bg-white border border-[#2B2B2B]/15 shadow-[0_14px_34px_rgba(43,43,43,0.16)] p-3 space-y-2.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[11px] font-semibold text-[#2B2B2B]">All Links Color</span>
+          <span className="text-[10px] text-[#6B6266] tabular-nums">
+            ({linkCount} {linkCount === 1 ? 'link' : 'links'})
+          </span>
+        </div>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onClose}
+          aria-label="Close all links color dialog"
+          className="p-0.5 rounded hover:bg-[#FFF0F5] cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-4 gap-1.5">
+        {LINK_COLOR_QUICK_OPTIONS.map((opt) => {
+          const active = isSelected(opt.value);
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyChoice(opt.value, opt.label)}
+              aria-pressed={active}
+              title={opt.description}
+              className={`px-1.5 py-1.5 rounded-lg border text-[11px] font-medium flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                active
+                  ? 'border-[#2B2B2B] bg-[#FFF0F5] text-[#2B2B2B]'
+                  : 'border-[#2B2B2B]/15 bg-white text-[#2B2B2B] hover:bg-[#FAF6F8]'
+              }`}
+            >
+              {opt.swatch ? (
+                <span
+                  className="w-4 h-4 rounded-full border border-[#2B2B2B]/20"
+                  style={{ backgroundColor: opt.swatch }}
+                  aria-hidden="true"
+                />
+              ) : (
+                <span
+                  className="w-4 h-4 rounded-full border border-dashed border-[#2B2B2B]/50 flex items-center justify-center text-[9px] font-semibold text-[#2B2B2B]"
+                  aria-hidden="true"
+                >
+                  A
+                </span>
+              )}
+              <span>{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-7 gap-1.5">
+        {LINK_COLOR_PRESETS.map((hex) => (
+          <button
+            key={hex}
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyChoice(hex, hex)}
+            aria-label={`All links color ${hex}`}
+            title={hex}
+            style={{ backgroundColor: hex }}
+            className={`w-6 h-6 rounded border cursor-pointer hover:scale-110 transition-transform ${
+              isSelected(hex) ? 'ring-2 ring-[#2B2B2B] ring-offset-1 border-white' : 'border-[#2B2B2B]/20'
+            }`}
+          />
+        ))}
+      </div>
+
+      <div className="flex items-center gap-1.5 pt-1 border-t border-[#2B2B2B]/10">
+        <input
+          type="color"
+          value={pickerValue}
+          onChange={(e) => {
+            const next = e.target.value.toUpperCase();
+            setPickerValue(next);
+            setHexInput(next);
+            setError(null);
+          }}
+          aria-label="All links color visual picker"
+          className="w-8 h-7 rounded border border-[#2B2B2B]/15 cursor-pointer bg-white p-0.5 shrink-0"
+        />
+        <input
+          type="text"
+          value={hexInput}
+          onChange={(e) => {
+            setHexInput(e.target.value);
+            const norm = normalizeHexColor(e.target.value);
+            if (norm) setPickerValue(norm);
+            setError(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleApplyHex();
+            }
+          }}
+          placeholder="#1D4ED8"
+          aria-label="All links color HEX code"
+          className="flex-1 min-w-0 px-2 py-1 rounded border border-[#2B2B2B]/15 text-[11px] font-mono uppercase outline-none focus:border-[#8A9A8B]"
+        />
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={handleApplyHex}
+          className="px-2 py-1 rounded bg-[#2B2B2B] text-white text-[11px] font-medium cursor-pointer hover:bg-[#8A9A8B]"
+        >
+          Apply
+        </button>
+      </div>
+
+      {error && <div className="text-[10px] text-rose-700">{error}</div>}
+      {!error && statusNote && (
+        <div data-testid="links-color-status" className="text-[10px] text-[#5E6E5F] font-medium">
+          {statusNote}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => applyChoice('reset', 'default theme color')}
+        className="w-full py-1 rounded border border-[#2B2B2B]/15 text-[11px] text-[#2B2B2B] hover:bg-[#FFF0F5] cursor-pointer"
+      >
+        Reset to Default Theme
       </button>
     </div>
   );

@@ -374,3 +374,132 @@ export function areEditorFormatsEqual<T extends object>(a: T, b: T): boolean {
   return true;
 }
 
+export type AllLinksColorValue = 'reset' | 'inherit' | string;
+
+export interface LinkColorQuickOption {
+  label: string;
+  value: AllLinksColorValue;
+  swatch?: string;
+  description: string;
+}
+
+export const LINK_COLOR_QUICK_OPTIONS: readonly LinkColorQuickOption[] = [
+  { label: 'Blue', value: '#1D4ED8', swatch: '#1D4ED8', description: 'Apply blue to all links' },
+  { label: 'Green', value: '#15803D', swatch: '#15803D', description: 'Apply green to all links' },
+  { label: 'Black', value: '#000000', swatch: '#000000', description: 'Apply black to all links' },
+  {
+    label: 'Same',
+    value: 'inherit',
+    description: 'Match surrounding text color on all links',
+  },
+] as const;
+
+export const LINK_COLOR_PRESETS: string[] = [
+  '#1D4ED8',
+  '#2563EB',
+  '#0284C7',
+  '#0F766E',
+  '#15803D',
+  '#5E6E5F',
+  '#000000',
+  '#2B2B2B',
+  '#475569',
+  '#9E3A5E',
+  '#C26D8A',
+  '#7C3AED',
+  '#B45309',
+  '#DC2626',
+];
+
+export function countLinksInHtml(html: string): number {
+  if (!html) return 0;
+  const matches = html.match(/<a\b[^>]*>/gi);
+  return matches ? matches.length : 0;
+}
+
+export function normalizeAllLinksColor(raw: AllLinksColorValue): {
+  mode: 'reset' | 'inherit' | 'hex';
+  cssColor: string | null;
+} {
+  if (raw === 'reset' || raw === 'default') {
+    return { mode: 'reset', cssColor: null };
+  }
+  if (raw === 'inherit' || raw === 'same') {
+    return { mode: 'inherit', cssColor: 'inherit' };
+  }
+  const hex = normalizeHexColor(raw);
+  if (!hex) {
+    return { mode: 'reset', cssColor: null };
+  }
+  return { mode: 'hex', cssColor: hex };
+}
+
+function updateStyleColorDeclaration(rawStyle: string, cssColor: string | null): string {
+  const parts: string[] = [];
+  for (const decl of (rawStyle || '').split(';')) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!prop || !val || prop === 'color') continue;
+    parts.push(`${decl.slice(0, colonIdx).trim()}: ${val}`);
+  }
+  if (cssColor) {
+    parts.push(`color: ${cssColor}`);
+  }
+  return parts.join('; ');
+}
+
+function applyColorToTagAttrs(rawAttrs: string, cssColor: string | null): string {
+  const styleRegex = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+  const match = rawAttrs.match(styleRegex);
+  if (match) {
+    const existing = match[1] ?? match[2] ?? '';
+    const updated = updateStyleColorDeclaration(existing, cssColor);
+    return rawAttrs.replace(styleRegex, updated ? ` style="${updated}"` : '');
+  }
+  if (!cssColor) return rawAttrs;
+  return `${rawAttrs} style="color: ${cssColor}"`;
+}
+
+function stripInnerLinkColors(innerHtml: string): string {
+  if (!innerHtml) return '';
+  let cleaned = innerHtml.replace(/<font\b([^>]*)>/gi, (_full, attrs: string) => {
+    const withoutColor = attrs.replace(/\scolor\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    return `<font${withoutColor}>`;
+  });
+  cleaned = cleaned.replace(/<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g, (full, tag: string, attrs: string) => {
+    if (!/\sstyle\s*=/i.test(attrs)) return full;
+    const isSelfClosing = /\/\s*$/.test(attrs);
+    const body = isSelfClosing ? attrs.replace(/\/\s*$/, '') : attrs;
+    const nextAttrs = applyColorToTagAttrs(body, null);
+    return isSelfClosing ? `<${tag}${nextAttrs} />` : `<${tag}${nextAttrs}>`;
+  });
+  return cleaned;
+}
+
+/**
+ * Applies a uniform color (hex, 'inherit' for same-as-text, or 'reset' for theme default)
+ * to every <a> element inside an HTML string, clearing nested inline colors inside links
+ * so pasted Google Docs / Word spans never override the selected link color.
+ */
+export function applyLinkColorToHtml(
+  html: string,
+  color: AllLinksColorValue
+): { html: string; updatedCount: number } {
+  if (!html) return { html: '', updatedCount: 0 };
+  const normalized = normalizeAllLinksColor(color);
+  let updatedCount = 0;
+
+  const nextHtml = html.replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (_match, attrs: string, inner: string) => {
+      updatedCount += 1;
+      const nextAttrs = applyColorToTagAttrs(attrs, normalized.cssColor);
+      const nextInner = stripInnerLinkColors(inner);
+      return `<a${nextAttrs}>${nextInner}</a>`;
+    }
+  );
+
+  return { html: nextHtml, updatedCount };
+}
