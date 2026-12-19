@@ -149,9 +149,7 @@ export default function AffiliateProductShowcase({
       <div className="flex items-center justify-between gap-3 mb-3.5">
         <h2
           style={{ color: charcoalInk }}
-          className={`font-display font-semibold leading-snug ${
-            forceMobileLayout ? 'text-base' : 'text-base sm:text-xl'
-          }`}
+          className="font-[family-name:var(--font-poppins),Poppins,system-ui,sans-serif] text-[15px] font-bold leading-snug"
         >
           Shop the Products Featured in This Article
         </h2>
